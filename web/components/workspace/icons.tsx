@@ -69,6 +69,13 @@ export const ExportIcon = () => (
   </Icon>
 );
 
+export const TrashIcon = () => (
+  <Icon>
+    <path d="M3.5 5.5h13M8 5.5V3.5h4v2" />
+    <path d="M5 5.5 6 17h8l1-11.5M8.5 8.5v6M11.5 8.5v6" />
+  </Icon>
+);
+
 export const FitIcon = () => (
   <Icon>
     <path d="M3 9.5 10 3l7 6.5" />

@@ -5,7 +5,7 @@
 
 import type { CSSProperties, ReactNode } from "react";
 import { SHAPE_TYPE_LABEL, type ShapeType } from "@/lib/geometry";
-import { ExportIcon, ShapeIcon, UndoIcon } from "./icons";
+import { ExportIcon, ShapeIcon, TrashIcon, UndoIcon } from "./icons";
 import type { Tokens } from "./theme";
 
 const CREATE_TYPES: ShapeType[] = ["box", "cylinder", "sphere", "cone"];
@@ -33,12 +33,17 @@ export default function Ribbon({
   t,
   onCreate,
   onUndo,
+  onDelete,
+  selectedName,
   onExportOnshape,
   exporting,
 }: {
   t: Tokens;
   onCreate: (type: ShapeType) => void;
   onUndo: () => void;
+  /** Deletes the selected part; disabled when nothing is selected. */
+  onDelete: () => void;
+  selectedName: string | null;
   onExportOnshape: () => void;
   exporting: boolean;
 }) {
@@ -82,6 +87,20 @@ export default function Ribbon({
           <button style={button} onClick={onUndo} title="Undo last feature">
             <UndoIcon />
             Undo
+          </button>
+          <button
+            style={{
+              ...button,
+              color: selectedName ? t.hole : t.muted,
+              opacity: selectedName ? 1 : 0.45,
+              cursor: selectedName ? "pointer" : "not-allowed",
+            }}
+            onClick={onDelete}
+            disabled={!selectedName}
+            title={selectedName ? `Delete ${selectedName} (Delete key)` : "Select a part to delete it"}
+          >
+            <TrashIcon />
+            Delete
           </button>
         </Group>
         <Group label="EXPORT" t={t}>

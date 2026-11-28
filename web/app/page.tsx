@@ -9,7 +9,7 @@
 // Scene data comes from useSceneSync (API + Supabase realtime). Writes go through /api only.
 
 import dynamic from "next/dynamic";
-import { useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { SHAPE_TYPE_LABEL, type ShapeType } from "@/lib/geometry";
 import FeatureList from "@/components/FeatureList";
 import HandControls from "@/components/HandControls";
@@ -54,10 +54,10 @@ export default function Home() {
     toastTimer.current = setTimeout(() => setToast(null), href ? 10000 : 3000);
   };
 
-  const post = async (url: string, body?: unknown) => {
+  const request = async (method: "POST" | "DELETE", url: string, body?: unknown) => {
     try {
       const res = await fetch(url, {
-        method: "POST",
+        method,
         headers: { "content-type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -66,14 +66,47 @@ export default function Home() {
         throw new Error(err?.error ?? `HTTP ${res.status}`);
       }
       window.dispatchEvent(new Event(REFRESH_EVENT)); // show the change without waiting for the next poll
+      return true;
     } catch (e) {
       showToast(
         status === "demo"
           ? "API isn't running yet: showing the demo scene."
           : `Request failed: ${(e as Error).message}`,
       );
+      return false;
     }
   };
+  const post = (url: string, body?: unknown) => request("POST", url, body);
+
+  const selected = shapes.find((s) => s.id === selectedId) ?? null;
+
+  // Delete the selected part (ribbon button or Delete / Backspace key).
+  const deleteSelected = async () => {
+    if (!selected) return;
+    const name = selected.name || selected.id;
+    if (await request("DELETE", `/api/shapes/${encodeURIComponent(selected.id)}`)) {
+      setSelectedId(null);
+      showToast(`Deleted ${name}`);
+    }
+  };
+  const deleteRef = useRef(deleteSelected);
+  useEffect(() => {
+    deleteRef.current = deleteSelected;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        void deleteRef.current();
+      } else if (e.key === "Escape") {
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const createShape = (type: ShapeType) => {
     const count = shapes.filter((s) => s.type === type).length + 1;
@@ -144,6 +177,8 @@ export default function Home() {
         t={t}
         onCreate={createShape}
         onUndo={() => void post("/api/undo")}
+        onDelete={() => void deleteSelected()}
+        selectedName={selected ? selected.name || selected.id : null}
         onExportOnshape={() => void exportToOnshape()}
         exporting={exporting}
       />
