@@ -214,7 +214,11 @@ function cardFor(tool: string, r: Result): Glance {
         ["Next", "Say yes to build it"],
       ]);
     }
+    if (r.part) return card("Confirm?", [["Part", String(r.part)], ["Pieces", String(r.pieces)], ["Next", "Say yes to build it"]]);
     return card("Confirm?", [["Clears", `${n} shape${n === 1 ? "" : "s"}`], ["Next", "Say yes to clear"]]);
+  }
+  if (r.needs_confirmation === undefined && r.part && Array.isArray(r.pieces)) {
+    return card("Built", [["Part", String(r.part)], ["Pieces", String((r.pieces as unknown[]).length)], total(n)]);
   }
   if (tool === "confirm_action") tool = r.shape ? "add_shape" : "reset_scene";
   const shape = (r.shape ?? r.removed ?? r.deleted) as ReturnType<typeof summarise> | undefined;
@@ -258,6 +262,33 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     return doAddShape(body);
   },
 
+  async build_part(a) {
+    const { partName, pieces } = parsePart(a);
+    const scene = await getScene();
+    // Every on_top_of / through must name an existing shape or an earlier piece of this part.
+    const known = new Set(scene.shapes.map((s) => s.name.toLowerCase()));
+    for (const piece of pieces) {
+      const ref = str(piece.on_top_of) ?? str(piece.through);
+      if (ref && !known.has(ref.toLowerCase())) {
+        try { resolveShape(scene, ref); } catch {
+          throw new ToolError(`Piece "${piece.name}" refers to "${ref}", which isn't an earlier piece or an existing shape. List pieces bottom-up.`);
+        }
+      }
+      known.add(String(piece.name).toLowerCase());
+    }
+    if (SPOKEN_CONFIRM) {
+      setPending("build_part", a);
+      return {
+        message: `Ready to build ${partName} from ${pieces.length} piece${pieces.length === 1 ? "" : "s"}: ${pieces.map(describePiece).join("; ")}. Ask the user to confirm, and call confirm_action only after they say yes.`,
+        needs_confirmation: true,
+        part: partName,
+        pieces: pieces.length,
+        total_shapes: scene.shapes.length,
+      };
+    }
+    return doBuildPart(a);
+  },
+
   async confirm_action() {
     const p = pending;
     if (!p || p.expires < Date.now()) {
@@ -266,6 +297,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     }
     pending = null;
     if (p.tool === "add_shape") return doAddShape((await buildAddBody(p.args)).body);
+    if (p.tool === "build_part") return doBuildPart(p.args);
     return doReset();
   },
 
@@ -463,6 +495,78 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
   },
 };
 
+
+// ---------- build_part: a described object, decomposed by the Agent into pieces ----------
+
+const MAX_PIECES = 16;
+
+function parsePart(a: Args): { partName: string; pieces: Args[] } {
+  const partName = str(a.name) ?? "the part";
+  const raw = a.pieces;
+  if (!Array.isArray(raw) || !raw.length) throw new ToolError("Give the part as a list of pieces (boxes, cylinders, holes…).");
+  if (raw.length > MAX_PIECES) throw new ToolError(`That's ${raw.length} pieces; keep a part to ${MAX_PIECES} or fewer.`);
+  const names = new Set<string>();
+  const pieces = raw.map((p, i) => {
+    if (!p || typeof p !== "object") throw new ToolError(`Piece ${i + 1} isn't an object.`);
+    const piece = { ...(p as Args) };
+    const isHole = piece.kind === "hole" || piece.type === "hole";
+    piece.kind = isHole ? "hole" : "solid";
+    piece.name = str(piece.name) ?? `${partName} ${isHole ? "hole" : "piece"} ${i + 1}`;
+    const key = String(piece.name).toLowerCase();
+    if (names.has(key)) throw new ToolError(`Two pieces are called "${piece.name}"; give each piece its own name.`);
+    names.add(key);
+    if (isHole) {
+      const r = num(piece.radius, "radius");
+      if (r === undefined || r <= 0) throw new ToolError(`Hole "${piece.name}" needs a radius in mm.`);
+    } else {
+      buildDims(shapeType(piece.type), piece); // validate type and sizes now, before anything is built
+    }
+    return piece;
+  });
+  return { partName, pieces };
+}
+
+function describePiece(p: Args): string {
+  if (p.kind === "hole") {
+    const r = num(p.radius, "radius")!;
+    return `${p.name}: ${round(r * 2)} mm hole${str(p.through) ? ` through ${p.through}` : ""}`;
+  }
+  const type = shapeType(p.type);
+  const size = sizeText({ type, dims: buildDims(type, p) } as Shape);
+  const where = str(p.on_top_of) ? ` on ${p.on_top_of}${str(p.align) && p.align !== "center" ? ` (${p.align})` : ""}` : "";
+  return `${p.name}: ${type} ${size}${where}`;
+}
+
+async function doBuildPart(a: Args): Promise<Result> {
+  const { partName, pieces } = parsePart(a);
+  const created: Shape[] = [];
+  try {
+    for (const piece of pieces) {
+      if (piece.kind === "hole") {
+        const r = await handlers.cut_hole!(piece);
+        created.push({ id: (r.shape as { id: string }).id } as Shape);
+      } else {
+        const { body } = await buildAddBody(piece);
+        created.push(await api<Shape>("POST", "/api/shapes", body));
+      }
+    }
+  } catch (err) {
+    // Roll back so a half-built part never stays in the model.
+    for (const s of created.reverse()) await api("DELETE", `/api/shapes/${encodeURIComponent(s.id)}`).catch(() => {});
+    const why = err instanceof Error ? err.message : String(err);
+    throw new ToolError(`Couldn't build ${partName}, so nothing was added: ${why}`);
+  }
+  const scene = await getScene();
+  const holes = pieces.filter((p) => p.kind === "hole").length;
+  return {
+    message: `Built ${partName}: ${pieces.length - holes} solid piece${pieces.length - holes === 1 ? "" : "s"}${holes ? ` and ${holes} hole${holes === 1 ? "" : "s"}` : ""}. The model has ${scene.shapes.length} shapes.`,
+    part: partName,
+    pieces: pieces.map((p) => String(p.name)),
+    built_ids: created.map((s) => s.id),
+    total_shapes: scene.shapes.length,
+  };
+}
+
 // ---------- spoken confirmation ----------
 // VoiceOS only shows manifest confirmation cards for apps installed from a folder. When Forge runs as a
 // custom MCP server those cards don't exist, so add_shape and reset_scene return a preview instead and
@@ -471,9 +575,10 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
 
 const SPOKEN_CONFIRM = !process.argv.includes("--no-spoken-confirm");
 const PENDING_TTL_MS = 2 * 60 * 1000;
-let pending: { tool: "add_shape" | "reset_scene"; args: Args; expires: number } | null = null;
+type PendingTool = "add_shape" | "reset_scene" | "build_part";
+let pending: { tool: PendingTool; args: Args; expires: number } | null = null;
 
-function setPending(tool: "add_shape" | "reset_scene", args: Args) {
+function setPending(tool: PendingTool, args: Args) {
   pending = { tool, args: { ...args }, expires: Date.now() + PENDING_TTL_MS };
 }
 

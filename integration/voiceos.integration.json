@@ -353,9 +353,132 @@
       }
     },
     {
+      "name": "build_part",
+      "title": "Design a part",
+      "description": "Design and build a whole object from a description, in one go. Use when the user describes a part or object rather than a single shape: “design a motor mount bracket”, “make a small table”, “build a phone stand”, “a house with a pyramid roof”. Break it into simple pieces (box, cylinder, sphere, cone, pyramid) plus holes, all in millimetres, Y is up. Use the user's sizes; otherwise choose sensible real-world sizes and say what you chose. List pieces bottom-up: the first piece sits on the grid; stack later pieces with on_top_of (+ align / offset_x / offset_z) instead of computing heights, and drill with kind \"hole\" + through. Give every piece a short unique name so the user can edit it later (“make the left leg taller”). If the result has needs_confirmation, read the plan to the user and call confirm_action only after they say yes. For a single shape use add_shape instead.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "What the object is, e.g. “Motor mount bracket”."
+          },
+          "pieces": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "description": "The pieces in build order (bottom-up).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Short unique label for this piece, e.g. “Base plate”, “Left leg”, “Mounting hole 1”. Later pieces refer to it by this name."
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "solid",
+                    "hole"
+                  ],
+                  "description": "solid (default) adds material; hole cuts a cylindrical hole."
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "box",
+                    "cylinder",
+                    "sphere",
+                    "cone",
+                    "pyramid"
+                  ],
+                  "description": "Solids only."
+                },
+                "width": {
+                  "type": "number",
+                  "description": "Box/pyramid: X size in mm."
+                },
+                "height": {
+                  "type": "number",
+                  "description": "Box/pyramid: Y (up) size; cylinder/cone: height. mm."
+                },
+                "depth": {
+                  "type": "number",
+                  "description": "Box/pyramid: Z size in mm."
+                },
+                "radius": {
+                  "type": "number",
+                  "description": "Cylinder/cone/sphere radius, or the hole radius, in mm."
+                },
+                "on_top_of": {
+                  "type": "string",
+                  "description": "Solids: name of an EARLIER piece (or existing shape) to rest on. Forge computes the height."
+                },
+                "align": {
+                  "type": "string",
+                  "enum": [
+                    "center",
+                    "left",
+                    "right",
+                    "front",
+                    "back"
+                  ],
+                  "description": "With on_top_of: centred or flush with that edge (left -X, right +X, back -Z, front +Z)."
+                },
+                "offset_x": {
+                  "type": "number",
+                  "description": "Shift in X (mm) from where on_top_of/align or `through` puts it."
+                },
+                "offset_z": {
+                  "type": "number",
+                  "description": "Shift in Z (mm) from where on_top_of/align or `through` puts it."
+                },
+                "pos_x": {
+                  "type": "number",
+                  "description": "Absolute centre X in mm (instead of on_top_of)."
+                },
+                "pos_y": {
+                  "type": "number",
+                  "description": "Absolute centre Y in mm. Omit to rest on the grid or on on_top_of."
+                },
+                "pos_z": {
+                  "type": "number",
+                  "description": "Absolute centre Z in mm."
+                },
+                "through": {
+                  "type": "string",
+                  "description": "Holes: name of the piece to drill through (vertical by default)."
+                },
+                "axis": {
+                  "type": "string",
+                  "enum": [
+                    "x",
+                    "y",
+                    "z"
+                  ],
+                  "description": "Holes: direction, default y (vertical)."
+                },
+                "color": {
+                  "type": "string",
+                  "description": "Optional CSS colour."
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name",
+          "pieces"
+        ]
+      }
+    },
+    {
       "name": "confirm_action",
       "title": "Confirm",
-      "description": "Carry out the add or clear that add_shape or reset_scene just previewed. Call ONLY after the user says yes, build it, do it, confirm, go ahead or sounds good to that preview. Never call it on your own.",
+      "description": "Carry out the add, part build or clear that add_shape, build_part or reset_scene just previewed. Call ONLY after the user says yes, build it, do it, confirm, go ahead or sounds good to that preview. Never call it on your own.",
       "inputSchema": {
         "type": "object",
         "properties": {},
