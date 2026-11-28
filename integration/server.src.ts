@@ -1,0 +1,378 @@
+// Forge VoiceOS integration: an MCP server (stdio) that turns voice tool calls into Forge API calls.
+// Source of truth for tool names, descriptions and schemas: voiceos.integration.json.
+// Build the runnable single file with `bun run build` (VoiceOS runs `bun server.ts`).
+
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import manifest from "./voiceos.integration.json" with { type: "json" };
+
+const API_URL = (process.env.FORGE_API_URL ?? "https://web-roan-ten-19.vercel.app").replace(/\/$/, "");
+const TIMEOUT_MS = 8000;
+
+// ---------- types (mirror CLAUDE.md) ----------
+
+type ShapeType = "box" | "cylinder" | "sphere" | "cone";
+type Vec3 = [number, number, number];
+type Dims = { x?: number; y?: number; z?: number; radius?: number; height?: number };
+type Shape = {
+  id: string;
+  name: string;
+  type: ShapeType;
+  dims: Dims;
+  position: Vec3;
+  rotation: Vec3;
+  color: string;
+  op: "add" | "subtract";
+};
+type Scene = { shapes: Shape[] };
+type Args = Record<string, unknown>;
+
+class ToolError extends Error {}
+
+// ---------- API ----------
+
+async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (err) {
+    const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+    throw new ToolError(timedOut ? "Forge didn't answer within 8 seconds." : "Couldn't reach Forge.");
+  }
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new ToolError(data.error ?? `Forge returned ${res.status}.`);
+  return data;
+}
+
+const getScene = () => api<Scene>("GET", "/api/scene");
+
+// ---------- argument helpers ----------
+
+/** Numbers may arrive as strings when edited on a confirmation card. Empty → undefined. */
+function num(v: unknown, field: string): number | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
+  const n = typeof v === "number" ? v : Number(String(v).replace(/mm$/i, "").trim());
+  if (!Number.isFinite(n)) throw new ToolError(`${field} must be a number of millimetres.`);
+  return n;
+}
+
+function str(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const s = v.trim();
+  return s ? s : undefined;
+}
+
+function shapeType(v: unknown): ShapeType {
+  const t = str(v)?.toLowerCase().replace(/^an? /, "");
+  const map: Record<string, ShapeType> = {
+    box: "box", cube: "box", block: "box", plate: "box", cuboid: "box",
+    cylinder: "cylinder", rod: "cylinder", disc: "cylinder", disk: "cylinder",
+    sphere: "sphere", ball: "sphere",
+    cone: "cone",
+  };
+  if (!t || !map[t]) throw new ToolError("Type must be box, cylinder, sphere or cone.");
+  return map[t];
+}
+
+/** Build dims for a type from flattened width/height/depth/radius, falling back to `current`. */
+function buildDims(type: ShapeType, a: Args, current?: Dims): Dims {
+  const width = num(a.width, "width");
+  const height = num(a.height, "height");
+  const depth = num(a.depth, "depth");
+  const radius = num(a.radius, "radius");
+  let dims: Dims;
+  if (type === "box") dims = { x: width ?? current?.x, y: height ?? current?.y, z: depth ?? current?.z };
+  else if (type === "sphere") dims = { radius: radius ?? current?.radius };
+  else dims = { radius: radius ?? current?.radius, height: height ?? current?.height };
+
+  const missing = Object.entries(dims).filter(([, v]) => v === undefined).map(([k]) => k);
+  if (missing.length) {
+    const words: Record<string, string> = { x: "width", y: "height", z: "depth", radius: "radius", height: "height" };
+    throw new ToolError(`A ${type} needs ${missing.map((k) => words[k]).join(", ")} in millimetres.`);
+  }
+  return dims;
+}
+
+// ---------- shape resolution ("the cylinder", "base plate", "s2", "it") ----------
+
+function normalise(s: string): string {
+  return s.toLowerCase().replace(/^(the|a|an|that|this)\s+/, "").replace(/\s+(shape|one|part)$/, "").trim();
+}
+
+function resolveShape(scene: Scene, ref: unknown): Shape {
+  const shapes = scene.shapes;
+  if (!shapes.length) throw new ToolError("The model is empty.");
+  const raw = str(ref);
+  if (!raw || ["it", "that", "this", "last", "the last one", "latest"].includes(raw.toLowerCase())) {
+    return shapes[shapes.length - 1]!;
+  }
+  const q = normalise(raw);
+  const newest = (list: Shape[]) => list[list.length - 1]!;
+
+  const byId = shapes.find((s) => s.id.toLowerCase() === q);
+  if (byId) return byId;
+  const byName = shapes.filter((s) => s.name.toLowerCase() === q);
+  if (byName.length) return newest(byName);
+
+  const wantsHole = /\bhole\b/.test(q);
+  const typeWord = (["box", "cylinder", "sphere", "cone"] as ShapeType[]).find((t) => q.includes(t));
+  if (typeWord) {
+    const ofType = shapes.filter((s) => s.type === typeWord);
+    const preferred = ofType.filter((s) => (wantsHole ? s.op === "subtract" : s.op === "add"));
+    if (preferred.length || ofType.length) return newest(preferred.length ? preferred : ofType);
+  }
+  if (wantsHole) {
+    const holes = shapes.filter((s) => s.op === "subtract");
+    if (holes.length) return newest(holes);
+  }
+  const partial = shapes.filter((s) => s.name.toLowerCase().includes(q) || q.includes(s.name.toLowerCase()));
+  if (partial.length) return newest(partial);
+
+  throw new ToolError(`No shape called "${raw}". The model has: ${shapes.map((s) => `${s.name} (${s.id})`).join(", ")}.`);
+}
+
+// ---------- descriptions for narration ----------
+
+const round = (n: number) => Math.round(n * 10) / 10;
+
+function sizeText(s: Shape): string {
+  const d = s.dims;
+  if (s.type === "box") return `${round(d.x!)} × ${round(d.y!)} × ${round(d.z!)} mm`;
+  if (s.type === "sphere") return `radius ${round(d.radius!)} mm`;
+  return `radius ${round(d.radius!)} mm, height ${round(d.height!)} mm`;
+}
+
+function summarise(s: Shape) {
+  return {
+    id: s.id,
+    name: s.name,
+    type: s.type,
+    op: s.op,
+    size: sizeText(s),
+    position_mm: s.position.map(round),
+    rotation_deg: s.rotation.map(round),
+    dims: s.dims,
+  };
+}
+
+function shapeHeightOf(type: ShapeType, d: Dims): number {
+  if (type === "box") return d.y!;
+  if (type === "sphere") return d.radius! * 2;
+  return d.height!;
+}
+
+/** Half-size of a shape along each axis (rotation ignored; good enough to size through-holes). */
+function halfExtents(s: Shape): Vec3 {
+  const d = s.dims;
+  if (s.type === "box") return [d.x! / 2, d.y! / 2, d.z! / 2];
+  if (s.type === "sphere") return [d.radius!, d.radius!, d.radius!];
+  return [d.radius!, d.height! / 2, d.radius!];
+}
+
+// ---------- tool handlers ----------
+
+type Result = { message: string; [key: string]: unknown };
+
+const handlers: Record<string, (a: Args) => Promise<Result>> = {
+  async add_shape(a) {
+    const type = shapeType(a.type);
+    const dims = buildDims(type, a);
+    const body: Record<string, unknown> = { type, dims };
+    const name = str(a.name);
+    if (name) body.name = name;
+    const px = num(a.pos_x, "pos_x"), py = num(a.pos_y, "pos_y"), pz = num(a.pos_z, "pos_z");
+    if (px !== undefined || py !== undefined || pz !== undefined) {
+      const restY = type === "box" ? dims.y! / 2 : type === "sphere" ? dims.radius! : dims.height! / 2;
+      body.position = [px ?? 0, py ?? restY, pz ?? 0];
+    }
+    const color = str(a.color);
+    if (color) body.color = color;
+
+    const shape = await api<Shape>("POST", "/api/shapes", body);
+    const scene = await getScene();
+    return {
+      message: `Added ${shape.name}, a ${shape.type} ${sizeText(shape)}. The model has ${scene.shapes.length} shape${scene.shapes.length === 1 ? "" : "s"}.`,
+      shape: summarise(shape),
+      total_shapes: scene.shapes.length,
+    };
+  },
+
+  async modify_shape(a) {
+    const scene = await getScene();
+    const target = resolveShape(scene, a.shape);
+    const patch: Record<string, unknown> = {};
+
+    const name = str(a.name);
+    if (name) patch.name = name;
+    if ([a.width, a.height, a.depth, a.radius].some((v) => v !== undefined && v !== "")) {
+      patch.dims = buildDims(target.type, a, target.dims);
+    }
+
+    const pos: Vec3 = [...target.position];
+    let moved = false;
+    (["x", "y", "z"] as const).forEach((axis, idx) => {
+      const i = idx as 0 | 1 | 2;
+      const abs = num(a[`pos_${axis}`], `pos_${axis}`);
+      const rel = num(a[`move_${axis}`], `move_${axis}`);
+      if (abs !== undefined) { pos[i] = abs; moved = true; }
+      if (rel !== undefined) { pos[i] += rel; moved = true; }
+    });
+    // "Make it taller": keep the bottom where it was unless the user also gave a Y position.
+    const newDims = patch.dims as Dims | undefined;
+    if (newDims && a.pos_y === undefined && a.move_y === undefined) {
+      const grow = (shapeHeightOf(target.type, newDims) - shapeHeightOf(target.type, target.dims)) / 2;
+      if (grow !== 0) { pos[1] += grow; moved = true; }
+    }
+    if (moved) patch.position = pos.map(round) as Vec3;
+
+    const rot: Vec3 = [...target.rotation];
+    let rotated = false;
+    (["x", "y", "z"] as const).forEach((axis, idx) => {
+      const i = idx as 0 | 1 | 2;
+      const r = num(a[`rot_${axis}`], `rot_${axis}`);
+      if (r !== undefined) { rot[i] = r; rotated = true; }
+    });
+    if (rotated) patch.rotation = rot;
+
+    const color = str(a.color);
+    if (color) patch.color = color;
+
+    if (!Object.keys(patch).length) throw new ToolError(`Nothing to change on ${target.name}. Say what size, position, rotation or colour you want.`);
+
+    const updated = await api<Shape>("PATCH", `/api/shapes/${encodeURIComponent(target.id)}`, patch);
+    return {
+      message: `Updated ${updated.name}: now ${sizeText(updated)} at (${updated.position.map(round).join(", ")}) mm.`,
+      shape: summarise(updated),
+      changed: Object.keys(patch),
+      total_shapes: scene.shapes.length,
+    };
+  },
+
+  async delete_shape(a) {
+    const scene = await getScene();
+    const target = resolveShape(scene, a.shape);
+    await api("DELETE", `/api/shapes/${encodeURIComponent(target.id)}`);
+    const left = scene.shapes.length - 1;
+    return {
+      message: `Deleted ${target.name}. ${left} shape${left === 1 ? "" : "s"} left.`,
+      deleted: summarise(target),
+      total_shapes: left,
+    };
+  },
+
+  async cut_hole(a) {
+    const radius = num(a.radius, "radius");
+    if (radius === undefined || radius <= 0) throw new ToolError("Say how big the hole is: a radius or diameter in millimetres.");
+    const axisName = (str(a.axis)?.toLowerCase() ?? "y") as "x" | "y" | "z";
+    if (!["x", "y", "z"].includes(axisName)) throw new ToolError("Axis must be x, y or z.");
+    const axis = ({ x: 0, y: 1, z: 2 } as const)[axisName];
+
+    const scene = await getScene();
+    const solids = scene.shapes.filter((s) => s.op === "add");
+    const pos: Vec3 = [num(a.pos_x, "pos_x") ?? 0, num(a.pos_y, "pos_y") ?? 0, num(a.pos_z, "pos_z") ?? 0];
+
+    // Through-hole: span the model along the hole's axis, plus a little extra on each side.
+    let length = num(a.depth, "depth");
+    if (solids.length) {
+      const lo = Math.min(...solids.map((s) => s.position[axis] - halfExtents(s)[axis]));
+      const hi = Math.max(...solids.map((s) => s.position[axis] + halfExtents(s)[axis]));
+      if (length === undefined) length = hi - lo + 2;
+      if (num(a[`pos_${axisName}`], `pos_${axisName}`) === undefined) pos[axis] = (lo + hi) / 2;
+    }
+    length ??= 50;
+
+    // Cylinders run along Y; rotate to run along X or Z.
+    const rotation: Vec3 = axisName === "x" ? [0, 0, 90] : axisName === "z" ? [90, 0, 0] : [0, 0, 0];
+    const holes = scene.shapes.filter((s) => s.op === "subtract").length;
+    const shape = await api<Shape>("POST", "/api/shapes", {
+      name: str(a.name) ?? `Hole ${holes + 1}`,
+      type: "cylinder",
+      dims: { radius, height: round(length) },
+      position: pos.map(round),
+      rotation,
+      color: "#ef4444",
+      op: "subtract",
+    });
+    return {
+      message: `Cut ${shape.name}: ${round(radius * 2)} mm diameter, ${round(length)} mm deep along ${axisName.toUpperCase()}.`,
+      shape: summarise(shape),
+      total_shapes: scene.shapes.length + 1,
+    };
+  },
+
+  async undo() {
+    const removed = await api<Shape | { ok: false }>("POST", "/api/undo");
+    if ("ok" in removed) return { message: "Nothing to undo; the model is empty.", total_shapes: 0 };
+    const scene = await getScene();
+    return {
+      message: `Undid ${removed.name}. ${scene.shapes.length} shape${scene.shapes.length === 1 ? "" : "s"} left.`,
+      removed: summarise(removed),
+      total_shapes: scene.shapes.length,
+    };
+  },
+
+  async get_scene() {
+    const scene = await getScene();
+    if (!scene.shapes.length) return { message: "The model is empty.", shapes: [], total_shapes: 0 };
+    return {
+      message: `${scene.shapes.length} shape${scene.shapes.length === 1 ? "" : "s"}: ${scene.shapes
+        .map((s) => `${s.name} (${s.id}, ${s.op === "subtract" ? "hole" : s.type}, ${sizeText(s)})`)
+        .join("; ")}.`,
+      shapes: scene.shapes.map(summarise),
+      total_shapes: scene.shapes.length,
+    };
+  },
+
+  async reset_scene() {
+    await api("POST", "/api/reset");
+    return { message: "Cleared the model.", total_shapes: 0 };
+  },
+};
+
+// ---------- MCP server ----------
+
+type ManifestTool = {
+  name: string;
+  title?: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
+};
+
+const tools = (manifest.tools as ManifestTool[]).map(({ name, title, description, inputSchema, annotations }) => ({
+  name,
+  title,
+  description,
+  inputSchema,
+  ...(annotations ? { annotations } : {}),
+}));
+
+export async function callTool(name: string, args: Args = {}) {
+  const handler = handlers[name];
+  if (!handler) return { content: [{ type: "text" as const, text: `Unknown tool ${name}` }], isError: true };
+  try {
+    const result = await handler(args);
+    return {
+      content: [{ type: "text" as const, text: JSON.stringify(result) }],
+      structuredContent: result,
+    };
+  } catch (err) {
+    const message = err instanceof ToolError ? err.message : `Something went wrong: ${err instanceof Error ? err.message : String(err)}`;
+    return { content: [{ type: "text" as const, text: JSON.stringify({ error: message }) }], isError: true };
+  }
+}
+
+export const toolNames = Object.keys(handlers);
+
+if (import.meta.main) {
+  const server = new Server({ name: "forge", version: manifest.version }, { capabilities: { tools: {} } });
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
+  server.setRequestHandler(CallToolRequestSchema, async (req) => callTool(req.params.name, req.params.arguments ?? {}));
+  await server.connect(new StdioServerTransport());
+}
