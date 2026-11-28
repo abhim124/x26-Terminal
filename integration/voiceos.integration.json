@@ -167,7 +167,7 @@
     {
       "name": "add_shape",
       "title": "Add a shape",
-      "description": "Add a 3D shape to the model. Use when the user says add, create, make or put a box, cylinder, sphere or cone. All sizes are millimetres. For a box “A by B by C”, A is width (X), B is height (Y, up) and C is depth (Z). For a cylinder or cone give radius and height (half of any diameter the user says). For a sphere give radius. Give the shape a short name if the user calls it something (“the base plate”). Leave the position out to sit it on the grid at the centre; to stack it on another shape, call get_scene first and set pos_y. If the result has needs_confirmation, read its message to the user and call confirm_action only after they say yes; if they want changes, call add_shape again with the new values.",
+      "description": "Add a 3D shape to the model. Use when the user says add, create, make or put a box, cylinder, sphere or cone. All sizes are millimetres. For a box “A by B by C”, A is width (X), B is height (Y, up) and C is depth (Z). For a cylinder or cone give radius and height (half of any diameter the user says). For a sphere give radius. Give the shape a short name if the user calls it something (“the base plate”). Leave the position out to sit it on the grid at the centre. To put it on another shape (“an upright on the back of the base plate”), set on_top_of to that shape and optionally align / offset_x / offset_z; Forge works out the height. If the result has needs_confirmation, read its message to the user and call confirm_action only after they say yes; if they want changes, call add_shape again with the new values.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -216,6 +216,29 @@
           "color": {
             "type": "string",
             "description": "CSS colour, e.g. “#9ca3af” or “steelblue”. Usually omitted."
+          },
+          "on_top_of": {
+            "type": "string",
+            "description": "Rest it on top of this shape: its id or name (“base plate”, “the cylinder”). Forge works out the height, so don't compute pos_y yourself."
+          },
+          "align": {
+            "type": "string",
+            "enum": [
+              "center",
+              "left",
+              "right",
+              "front",
+              "back"
+            ],
+            "description": "With on_top_of: centred (default) or flush with that edge of the shape underneath. left = -X, right = +X, back = -Z, front = +Z (towards the viewer)."
+          },
+          "offset_x": {
+            "type": "number",
+            "description": "Shift along X in mm from where on_top_of/align puts it (right is +)."
+          },
+          "offset_z": {
+            "type": "number",
+            "description": "Shift along Z in mm from where on_top_of/align puts it (towards the viewer is +)."
           }
         },
         "required": [
@@ -315,7 +338,7 @@
     {
       "name": "modify_shape",
       "title": "Change a shape",
-      "description": "Change a shape's size, position, rotation or colour. Use when the user says make it taller, move, rotate, resize, rename or recolour. Identify the shape by its id or name from get_scene (“the base plate”, “the cylinder”); omit `shape` for the most recently added one (“it”). Sizes are absolute millimetres: for “make it 20 taller”, read the current size with get_scene and pass the new total. Use move_x/move_y/move_z for relative moves (“move it left 20” → move_x -20) and pos_x/pos_y/pos_z for absolute positions. Rotations are degrees.",
+      "description": "Change a shape's size, position, rotation or colour. Use when the user says make it taller, move, rotate, resize, rename or recolour. Identify the shape by its id or name from get_scene (“the base plate”, “the cylinder”); omit `shape` for the most recently added one (“it”). Sizes are absolute millimetres: for “make it 20 taller”, read the current size with get_scene and pass the new total. Use move_x/move_y/move_z for relative moves (“move it left 20” → move_x -20) and pos_x/pos_y/pos_z for absolute positions. Rotations are degrees. To move a shape onto another one, set on_top_of (and optionally align, offset_x, offset_z).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -382,6 +405,29 @@
           "color": {
             "type": "string",
             "description": "New CSS colour."
+          },
+          "on_top_of": {
+            "type": "string",
+            "description": "Rest it on top of this shape: its id or name (“base plate”, “the cylinder”). Forge works out the height, so don't compute pos_y yourself."
+          },
+          "align": {
+            "type": "string",
+            "enum": [
+              "center",
+              "left",
+              "right",
+              "front",
+              "back"
+            ],
+            "description": "With on_top_of: centred (default) or flush with that edge of the shape underneath. left = -X, right = +X, back = -Z, front = +Z (towards the viewer)."
+          },
+          "offset_x": {
+            "type": "number",
+            "description": "Shift along X in mm from where on_top_of/align puts it (right is +)."
+          },
+          "offset_z": {
+            "type": "number",
+            "description": "Shift along Z in mm from where on_top_of/align puts it (towards the viewer is +)."
           }
         },
         "required": []
@@ -405,7 +451,7 @@
     {
       "name": "cut_hole",
       "title": "Cut a hole",
-      "description": "Cut a hole through the model. Use when the user says cut, drill or make a hole. Give the radius (half of any diameter the user says) and where the centre is. By default the hole is vertical (along Y) and goes all the way through; set axis to x or z for a sideways hole, and depth for a blind hole. To place a hole on a named part, call get_scene first and use that part's position.",
+      "description": "Cut a hole through the model. Use when the user says cut, drill or make a hole. Give the radius (half of any diameter the user says). To drill one part (“two holes in the base plate, 35 mm either side of centre”), set through to that part and use offset_x / offset_z from its centre, one call per hole. Without `through` the hole is vertical (along Y) through the whole model; set axis to x or z for a sideways hole, and depth for a blind hole.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -441,6 +487,18 @@
           "name": {
             "type": "string",
             "description": "Short label, e.g. “Mounting hole 1”. Omit to auto-name."
+          },
+          "through": {
+            "type": "string",
+            "description": "Cut through this one part (id or name, e.g. “base plate”): the hole is centred on it and exactly as long as the part is thick. Use offset_x / offset_z to move it from the part's centre."
+          },
+          "offset_x": {
+            "type": "number",
+            "description": "Shift the hole along X in mm from the part's centre (or from the model's centre without `through`)."
+          },
+          "offset_z": {
+            "type": "number",
+            "description": "Shift the hole along Z in mm from the part's centre (or from the model's centre without `through`)."
           }
         },
         "required": [
