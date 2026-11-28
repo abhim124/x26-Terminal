@@ -6,7 +6,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, openSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import manifest from "./voiceos.integration.json" with { type: "json" };
@@ -233,12 +233,12 @@ function cardFor(tool: string, r: Result): Glance {
   const shape = (r.shape ?? r.removed ?? r.deleted) as ReturnType<typeof summarise> | undefined;
   const status: Record<string, string> = {
     add_shape: "Added", modify_shape: "Updated", delete_shape: "Deleted", cut_hole: "Hole cut",
-    undo: "Undone", get_scene: "Model", reset_scene: "Cleared", export_model: "In Onshape", print_model: "To printer",
+    undo: "Undone", get_scene: "Model", reset_scene: "Cleared", export_model: "In Onshape", send_to_printer: "To printer",
   };
   if (typeof r.slicer === "string") {
     return card(r.opened ? `In ${r.slicer}` : "Couldn't open", [
       ["Slicer", r.opened ? `${r.slicer} opened with the model` : `${r.slicer} didn't open`],
-      ["Next", r.opened ? "Slice, then Print" : "Double-click the saved file"],
+      ["Next", !r.opened ? "Double-click the saved file" : r.straight_to_print ? "Check the printer, press Send" : "Slice, then Print"],
       ["File", String(r.file ?? "").replace(/^.*[\\/](Forge[\\/])/, "~/$1")],
       total(r.total_shapes as number ?? 0),
     ]);
@@ -263,6 +263,71 @@ function cardFor(tool: string, r: Result): Glance {
     return card("Model", [...recent, total(n)]);
   }
   return card(status[tool] ?? "Done", [total(n)]);
+}
+
+// ---------- straight to print (macOS) ----------
+
+// AppleScript: wait for the slicer's window, give the model a moment to load, press Slice plate
+// (Cmd+R), then press Print plate (Cmd+Shift+G) every few seconds until the Print dialog opens
+// (a new window appears). Print plate does nothing until slicing finishes, so retrying is safe.
+// Needs Accessibility permission for VoiceOS (System Settings > Privacy & Security > Accessibility).
+const AUTO_PRINT_SCRIPT = `
+on findProc(needle)
+  tell application "System Events"
+    repeat with p in (every process whose background only is false)
+      if name of p contains needle then return name of p
+    end repeat
+  end tell
+  return ""
+end findProc
+
+on run argv
+  set needle to item 1 of argv
+  set procName to ""
+  repeat 120 times
+    set procName to my findProc(needle)
+    if procName is not "" then
+      tell application "System Events"
+        if (count of windows of process procName) > 0 then exit repeat
+      end tell
+    end if
+    delay 0.5
+  end repeat
+  if procName is "" then return "slicer not found"
+  delay 5
+  tell application "System Events"
+    tell process procName
+      set frontmost to true
+      delay 0.5
+      keystroke "r" using command down
+      delay 1
+      set baseCount to count of windows
+    end tell
+  end tell
+  repeat 20 times
+    delay 3
+    tell application "System Events"
+      tell process procName
+        set frontmost to true
+        delay 0.3
+        keystroke "g" using {command down, shift down}
+        delay 1.5
+        if (count of windows) > baseCount then return "print dialog open"
+      end tell
+    end tell
+  end repeat
+  return "sliced; print dialog did not open"
+end run
+`;
+
+function startAutoPrint(match: string, logFile: string) {
+  try {
+    const log = openSync(logFile, "w");
+    const child = spawn("osascript", ["-e", AUTO_PRINT_SCRIPT, match], { detached: true, stdio: ["ignore", log, log] });
+    child.unref();
+  } catch {
+    /* best effort: the slicer is open either way */
+  }
 }
 
 const handlers: Record<string, (a: Args) => Promise<Result>> = {
@@ -506,7 +571,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     };
   },
 
-  async print_model(a) {
+  async send_to_printer(a) {
     // Download the model as an STL onto THIS machine (the demo Mac) and open it in the slicer, the same
     // as double-clicking the file. Slicing and pressing Print happen in the slicer: there's no sliced
     // job to send to the printer until the slicer makes one.
@@ -577,24 +642,39 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     }
 
     const opened = !!how;
+    // 3. Straight to print (macOS): once the slicer is up, press Slice (Cmd+R) and then Print plate
+    //    (Cmd+Shift+G), which brings up the slicer's own Print dialog. The user checks the printer and
+    //    presses Send there, so a person always confirms before the printer starts.
+    const straight = opened && a.straight_to_print !== false && process.platform === "darwin";
+    if (straight) startAutoPrint(which === "orca" ? "Orca" : "Bambu", join(dir, "last-print.log"));
+    const where = file.replace(homedir(), "~");
+    const plural = `${solids.length} solid${solids.length === 1 ? "" : "s"}, holes cut`;
     return {
-      message: opened
-        ? `Saved ${file.replace(homedir(), "~")} and ${how}: ${solids.length} solid${solids.length === 1 ? "" : "s"}, holes cut, on the build plate. Check the plate, then press Slice and Print.`
-        : `Saved the print file to ${file.replace(homedir(), "~")}, but ${name} didn't open: it may not be installed. Double-click that file to open it in your slicer.`,
+      message: !opened
+        ? `Saved the print file to ${where}, but ${name} didn't open: it may not be installed. Double-click that file to open it in your slicer.`
+        : straight
+          ? `Sent to ${name} (${plural}). It's slicing now, and the Print dialog will pop up in a few seconds: check the printer and filament, then press Send. If nothing pops up, press Slice and then Print in ${name}.`
+          : `Opened in ${name} (${plural}), on the build plate. Press Slice, then Print.`,
       slicer: name,
       opened,
       how,
+      straight_to_print: straight,
       file,
       total_shapes: scene.shapes.length,
     };
+  },
+
+  // Older name for send_to_printer, kept so an older VoiceOS manifest still works.
+  async print_model(a) {
+    return handlers.send_to_printer!(a);
   },
 
   async export_model(a) {
     // One "export" tool for every destination, so whatever the user says ("export it to Bambu",
     // "send it to my printer", "open it in Onshape") lands in the right place.
     const dest = (str(a.destination) ?? "onshape").toLowerCase();
-    if (/bambu|print|slic|3mf|stl/.test(dest)) return handlers.print_model!({ slicer: "bambu" });
-    if (/orca/.test(dest)) return handlers.print_model!({ slicer: "orca" });
+    if (/bambu|print|slic|3mf|stl/.test(dest)) return handlers.send_to_printer!({ slicer: "bambu" });
+    if (/orca/.test(dest)) return handlers.send_to_printer!({ slicer: "orca" });
 
     const r = await api<{ url: string; fallback?: boolean; featureStatus?: string; shapes?: number }>(
       "POST",

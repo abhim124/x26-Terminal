@@ -164,28 +164,6 @@
       "response": {
         "en": "Deleting it."
       }
-    },
-    {
-      "name": "print_in_bambu",
-      "tool": "print_model",
-      "description": "The user wants to 3D print the Forge model: open it in Bambu Studio (Bambu Lab) to slice and print. Do NOT match printing documents, photos or pages.",
-      "utterances": {
-        "en": [
-          "Print it",
-          "3D print it",
-          "Send it to the printer",
-          "Send it to Bambu",
-          "Open it in Bambu Studio",
-          "Export it to Bambu Lab",
-          "I'm done, print it"
-        ]
-      },
-      "fixedArgs": {
-        "slicer": "bambu"
-      },
-      "response": {
-        "en": "Opening it in Bambu Studio."
-      }
     }
   ],
   "tools": [
@@ -750,7 +728,7 @@
     {
       "name": "export_model",
       "title": "Export",
-      "description": "Export or send the finished model somewhere. destination \"onshape\" (default) rebuilds it as real CAD in a new Onshape document and opens it. destination \"bambu\" downloads it as a 3MF to this computer and opens it in Bambu Studio (Bambu Lab 3D printers) to slice and print; \"orca\" does the same in OrcaSlicer. Pick the destination from what the user says: Bambu, Bambu Lab, Bambu Studio, my printer, the 3D printer, print it, slice it → \"bambu\"; Orca → \"orca\"; Onshape or CAD → \"onshape\". Never tell the user exporting only works for Onshape.",
+      "description": "Export the finished model to Onshape: rebuilds it as real CAD in a new Onshape document and opens it. Use for Onshape, CAD or “edit it properly”. If the user wants to print, 3D print or open it in a slicer (Bambu, Bambu Lab, Bambu Studio, OrcaSlicer, “the printer”), call send_to_printer instead; if you still call this with destination bambu or orca, it hands over to send_to_printer. Never tell the user exporting only works for Onshape.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -768,9 +746,9 @@
       }
     },
     {
-      "name": "print_model",
-      "title": "3D print",
-      "description": "3D print the model: downloads it as a 3MF file to this computer and opens it in Bambu Studio (Bambu Lab printers) or OrcaSlicer, holes cut and on the build plate. ALWAYS use this tool whenever the user wants to print, 3D print, send it to the printer, export it to Bambu or Bambu Lab, or open it in Bambu Studio or Orca, including \"I'm done prototyping, I want to print it\". This is NOT the Onshape export. The user then presses Slice and Print in the slicer; say so.",
+      "name": "send_to_printer",
+      "title": "Send to printer",
+      "description": "Send what's in Forge to the 3D printer. Downloads the model (holes cut, millimetres) to this computer, opens it in Bambu Studio, slices it and brings up Bambu Studio's Print dialog, so the user only has to check the printer and press Send. Use this whenever the user wants the model printed or in a slicer, however they say it: print it, 3D print this, make it real, send it to the printer, send it to Bambu, open it in Bambu Lab or Bambu Studio, export it to Bambu, slice it, I'm done prototyping, let's print, put it on the printer, etc. Use slicer \"orca\" only when they mention Orca or OrcaSlicer. Set straight_to_print false only when they just want to open it or look at it in the slicer without printing. This is not the Onshape export. Afterwards tell the user what the result's message says.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -780,7 +758,11 @@
               "bambu",
               "orca"
             ],
-            "description": "bambu (Bambu Studio, the default) or orca (OrcaSlicer)."
+            "description": "bambu (Bambu Studio / Bambu Lab, the default) or orca (OrcaSlicer)."
+          },
+          "straight_to_print": {
+            "type": "boolean",
+            "description": "true (default): open, slice and bring up the Print dialog. false: just open the model in the slicer."
           }
         },
         "required": []
