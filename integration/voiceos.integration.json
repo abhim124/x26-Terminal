@@ -18,7 +18,80 @@
       "base plate", "upright", "bracket", "mounting hole", "radius", "diameter", "extrude"
     ]
   },
-  "intents": [],
+  "intents": [
+    {
+      "name": "undo_last_change",
+      "tool": "undo",
+      "description": "The user wants to undo the last change to the 3D model in Forge. Do NOT match undo in a text editor, email or any other app.",
+      "utterances": {
+        "en": [
+          "Undo",
+          "Undo that",
+          "Undo the last change",
+          "Undo the last shape",
+          "Go back",
+          "Take that back",
+          "Remove the last thing I added"
+        ]
+      },
+      "response": { "en": "Undoing." }
+    },
+    {
+      "name": "show_model",
+      "tool": "get_scene",
+      "description": "The user wants to hear what shapes are in the Forge 3D model right now. Do NOT match questions about files, documents or other apps.",
+      "utterances": {
+        "en": [
+          "What's in the model",
+          "What is in the model",
+          "List the shapes",
+          "What shapes are there",
+          "Show me the model",
+          "Read me the model",
+          "How many shapes are there"
+        ]
+      },
+      "response": { "en": "Checking the model." }
+    },
+    {
+      "name": "add_box_dimensions",
+      "tool": "add_shape",
+      "description": "The user wants to add a box to the Forge 3D model and says three sizes in millimetres, width by height by depth. Do NOT match boxes in other apps, shipping, or anything without three numbers.",
+      "utterances": {
+        "en": [
+          "Add a box {width} by {height} by {depth}",
+          "Add a {width} by {height} by {depth} box",
+          "Make a box {width} by {height} by {depth}",
+          "Create a box {width} by {height} by {depth}",
+          "Put a box {width} by {height} by {depth}",
+          "Add a box {width} by {height} by {depth} millimetres"
+        ]
+      },
+      "slots": {
+        "width": { "type": "number", "required": true, "examples": ["100", "50", "120"] },
+        "height": { "type": "number", "required": true, "examples": ["60", "20", "10"] },
+        "depth": { "type": "number", "required": true, "examples": ["20", "60", "40"] }
+      },
+      "fixedArgs": { "type": "box" },
+      "response": { "en": "Adding the box." }
+    },
+    {
+      "name": "delete_last_shape",
+      "tool": "delete_shape",
+      "description": "The user wants to delete the shape they just added to the Forge 3D model, without naming it. Do NOT match deleting files, emails, messages or anything outside the model.",
+      "utterances": {
+        "en": [
+          "Delete that",
+          "Delete it",
+          "Remove it",
+          "Remove that shape",
+          "Delete the last shape",
+          "Get rid of that"
+        ]
+      },
+      "response": { "en": "Deleting it." }
+    }
+  ],
   "tools": [
     {
       "name": "add_shape",

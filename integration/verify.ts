@@ -37,6 +37,36 @@ for (const tool of manifest.tools as Array<{ name: string; inputSchema: { proper
   const unknown = binds.filter((b) => !(b in tool.inputSchema.properties));
   check(!unknown.length, `${tool.name} confirmation binds only real arguments${unknown.length ? ` (bad: ${unknown})` : ""}`);
 }
+// Fast intents (docs.voiceos.com/integrations/intents): name format, real tool, every required tool input
+// covered by a fixedArg or required slot, every {placeholder} declared as a slot, 1-20 utterances per language.
+type Intent = {
+  name: string; tool: string; description: string;
+  utterances: Record<string, string[]>; response: Record<string, string>;
+  slots?: Record<string, { type: string; required?: boolean }>; fixedArgs?: Record<string, unknown>;
+};
+const intents = (manifest.intents ?? []) as Intent[];
+check(intents.length <= 30, `${intents.length} fast intents (max 30)`);
+check(new Set(intents.map((i) => i.name)).size === intents.length, "intent names are unique");
+for (const intent of intents) {
+  const problems: string[] = [];
+  if (!/^[a-z][a-z0-9_]{0,63}$/.test(intent.name)) problems.push("bad name");
+  const tool = manifest.tools.find((t) => t.name === intent.tool) as { inputSchema: { required?: string[] } } | undefined;
+  if (!tool) problems.push(`unknown tool ${intent.tool}`);
+  if (!intent.description || intent.description.length > 1000) problems.push("description must be 1-1000 chars");
+  const slots = intent.slots ?? {};
+  for (const req of tool?.inputSchema.required ?? []) {
+    if (!(intent.fixedArgs && req in intent.fixedArgs) && !slots[req]?.required) problems.push(`required input ${req} not covered`);
+  }
+  for (const [lang, list] of Object.entries(intent.utterances)) {
+    if (list.length < 1 || list.length > 20) problems.push(`${lang}: needs 1-20 utterances`);
+    if (!intent.response?.[lang]) problems.push(`${lang}: missing response`);
+    for (const u of list) {
+      for (const [, slot] of u.matchAll(/\{(\w+)\}/g)) if (!slots[slot!]) problems.push(`"${u}" uses undeclared {${slot}}`);
+    }
+  }
+  check(!problems.length, `intent ${intent.name} → ${intent.tool}${problems.length ? ` (${problems.join("; ")})` : ""}`);
+}
+
 check(!!manifest.tools.find((t) => t.name === "add_shape")?.confirmation, "add_shape has a confirmation card");
 check(!!manifest.tools.find((t) => t.name === "reset_scene")?.confirmation, "reset_scene has a confirmation card");
 
