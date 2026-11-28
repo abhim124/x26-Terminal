@@ -244,11 +244,11 @@ function cardFor(tool: string, r: Result): Glance {
 
 const handlers: Record<string, (a: Args) => Promise<Result>> = {
   async add_shape(a) {
-    const body = buildAddBody(a);
+    const { body, where } = await buildAddBody(a);
     if (SPOKEN_CONFIRM) {
       setPending("add_shape", a);
       return {
-        message: `Ready to add ${describeAddBody(body)}. Ask the user to confirm, and call confirm_action only after they say yes.`,
+        message: `Ready to add ${describeAddBody(body, where)}. Ask the user to confirm, and call confirm_action only after they say yes.`,
         needs_confirmation: true,
         preview: body,
       };
@@ -263,7 +263,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
       throw new ToolError("There's nothing waiting to be confirmed. Ask again what to build.");
     }
     pending = null;
-    if (p.tool === "add_shape") return doAddShape(buildAddBody(p.args));
+    if (p.tool === "add_shape") return doAddShape((await buildAddBody(p.args)).body);
     return doReset();
   },
 
@@ -307,11 +307,21 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     const color = str(a.color);
     if (color) patch.color = color;
 
+    // "Put it on top of the base plate": re-seat it on another shape (using its new size if that changed too).
+    let placedWhere = "";
+    if (str(a.on_top_of)) {
+      const support = resolveShape(scene, a.on_top_of);
+      if (support.id === target.id) throw new ToolError(`${target.name} can't sit on top of itself.`);
+      const placed = placeOnTop(support, target.type, (patch.dims as Dims | undefined) ?? target.dims, a);
+      patch.position = placed.pos;
+      placedWhere = ` ${placed.where}`;
+    }
+
     if (!Object.keys(patch).length) throw new ToolError(`Nothing to change on ${target.name}. Say what size, position, rotation or colour you want.`);
 
     const updated = await api<Shape>("PATCH", `/api/shapes/${encodeURIComponent(target.id)}`, patch);
     return {
-      message: `Updated ${updated.name}: now ${sizeText(updated)} at (${updated.position.map(round).join(", ")}) mm.`,
+      message: `Updated ${updated.name}${placedWhere}: now ${sizeText(updated)} at (${updated.position.map(round).join(", ")}) mm.`,
       shape: summarise(updated),
       changed: Object.keys(patch),
       total_shapes: scene.shapes.length,
@@ -343,11 +353,25 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
 
     // Through-hole: span the model along the hole's axis, plus a little extra on each side.
     let length = num(a.depth, "depth");
-    if (solids.length) {
+    let through = "";
+    if (str(a.through)) {
+      // Through one named part: centred on it (plus offsets), as long as that part along the axis.
+      const part = resolveShape(scene, a.through);
+      through = ` through ${part.name}`;
+      const half = halfExtents(part);
+      length ??= half[axis] * 2 + 2;
+      (["x", "y", "z"] as const).forEach((ax, idx) => {
+        const i = idx as 0 | 1 | 2;
+        const abs = num(a[`pos_${ax}`], `pos_${ax}`);
+        pos[i] = abs ?? part.position[i] + (ax === "y" ? 0 : num(a[`offset_${ax}`], `offset_${ax}`) ?? 0);
+      });
+    } else if (solids.length) {
       const lo = Math.min(...solids.map((s) => s.position[axis] - halfExtents(s)[axis]));
       const hi = Math.max(...solids.map((s) => s.position[axis] + halfExtents(s)[axis]));
       if (length === undefined) length = hi - lo + 2;
       if (num(a[`pos_${axisName}`], `pos_${axisName}`) === undefined) pos[axis] = (lo + hi) / 2;
+      pos[0] += num(a.offset_x, "offset_x") ?? 0;
+      pos[2] += num(a.offset_z, "offset_z") ?? 0;
     }
     length ??= 50;
 
@@ -364,7 +388,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
       op: "subtract",
     });
     return {
-      message: `Cut ${shape.name}: ${round(radius * 2)} mm diameter, ${round(length)} mm deep along ${axisName.toUpperCase()}.`,
+      message: `Cut ${shape.name}${through}: ${round(radius * 2)} mm diameter, ${round(length)} mm deep along ${axisName.toUpperCase()}, centred at (${shape.position.map(round).join(", ")}) mm.`,
       shape: summarise(shape),
       total_shapes: scene.shapes.length + 1,
     };
@@ -452,26 +476,74 @@ function setPending(tool: "add_shape" | "reset_scene", args: Args) {
 }
 
 /** Validates add_shape arguments and builds the API body (throws ToolError on bad input). */
-function buildAddBody(a: Args): Record<string, unknown> & { type: ShapeType; dims: Dims } {
+async function buildAddBody(a: Args): Promise<{ body: Record<string, unknown> & { type: ShapeType; dims: Dims }; where: string }> {
   const type = shapeType(a.type);
   const dims = buildDims(type, a);
   const body: Record<string, unknown> & { type: ShapeType; dims: Dims } = { type, dims };
   const name = str(a.name);
   if (name) body.name = name;
-  const px = num(a.pos_x, "pos_x"), py = num(a.pos_y, "pos_y"), pz = num(a.pos_z, "pos_z");
-  if (px !== undefined || py !== undefined || pz !== undefined) {
-    body.position = [px ?? 0, py ?? shapeHeightOf(type, dims) / 2, pz ?? 0];
-  }
   const color = str(a.color);
   if (color) body.color = color;
-  return body;
+
+  let where = "sitting on the grid at the centre";
+  if (str(a.on_top_of)) {
+    const scene = await getScene();
+    const target = resolveShape(scene, a.on_top_of);
+    const placed = placeOnTop(target, type, dims, a);
+    body.position = placed.pos;
+    where = placed.where;
+  } else {
+    const px = num(a.pos_x, "pos_x"), py = num(a.pos_y, "pos_y"), pz = num(a.pos_z, "pos_z");
+    const ox = num(a.offset_x, "offset_x") ?? 0, oz = num(a.offset_z, "offset_z") ?? 0;
+    if (px !== undefined || py !== undefined || pz !== undefined || ox || oz) {
+      body.position = [round((px ?? 0) + ox), round(py ?? shapeHeightOf(type, dims) / 2), round((pz ?? 0) + oz)];
+      where = `with its centre at (${(body.position as number[]).join(", ")}) mm`;
+    }
+  }
+  return { body, where };
 }
 
-function describeAddBody(body: { type: ShapeType; dims: Dims; name?: unknown; position?: unknown }): string {
+// ---------- stacking ----------
+
+const ALIGNS = ["center", "left", "right", "front", "back"] as const;
+type Align = (typeof ALIGNS)[number];
+
+/**
+ * Position for a new shape resting on top of `target`: its bottom on the target's top face, centred on the
+ * target unless `align` puts it flush with an edge (left = -X, right = +X, back = -Z, front = +Z).
+ * offset_x / offset_z then shift it; pos_x / pos_z override absolutely. Rotations are ignored.
+ */
+function placeOnTop(target: Shape, type: ShapeType, dims: Dims, a: Args): { pos: Vec3; where: string } {
+  const t = halfExtents(target);
+  const n = halfExtents({ type, dims } as Shape);
+  const raw = (str(a.align)?.toLowerCase() ?? "center").replace("centre", "center");
+  if (!ALIGNS.includes(raw as Align)) throw new ToolError("Align must be center, left, right, front or back.");
+  const align = raw as Align;
+
+  let x = target.position[0];
+  let z = target.position[2];
+  if (align === "left") x = target.position[0] - t[0] + n[0];
+  if (align === "right") x = target.position[0] + t[0] - n[0];
+  if (align === "back") z = target.position[2] - t[2] + n[2];
+  if (align === "front") z = target.position[2] + t[2] - n[2];
+  const ox = num(a.offset_x, "offset_x") ?? 0;
+  const oz = num(a.offset_z, "offset_z") ?? 0;
+  x += ox;
+  z += oz;
+  const px = num(a.pos_x, "pos_x");
+  const pz = num(a.pos_z, "pos_z");
+  if (px !== undefined) x = px;
+  if (pz !== undefined) z = pz;
+  const y = target.position[1] + t[1] + n[1];
+
+  let where = `on top of ${target.name}`;
+  if (align !== "center") where += `, flush with its ${align} edge`;
+  if (ox || oz) where += `, shifted ${[ox ? `${round(ox)} mm in X` : "", oz ? `${round(oz)} mm in Z` : ""].filter(Boolean).join(" and ")}`;
+  return { pos: [round(x), round(y), round(z)], where };
+}
+
+function describeAddBody(body: { type: ShapeType; dims: Dims; name?: unknown }, where: string): string {
   const fake = { type: body.type, dims: body.dims } as Shape;
-  const where = Array.isArray(body.position)
-    ? `with its centre at (${(body.position as number[]).map(round).join(", ")}) mm`
-    : "sitting on the grid at the centre";
   return `a ${body.type} ${sizeText(fake)}${body.name ? ` called ${body.name}` : ""}, ${where}`;
 }
 
