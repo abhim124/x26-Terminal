@@ -10,8 +10,9 @@ import type { Tokens } from "./theme";
 
 // "Print": open the model straight in a slicer, or download it. The slicer fetches the file from this
 // site's public /api/print route, so this works on the deployed site (not on localhost).
-const PRINT_FILE_3MF = "/api/print/forge-model.3mf";
-const PRINT_FILE_STL = "/api/print/forge-model.stl";
+// The file name follows the part name (the slicer names the downloaded file after the URL).
+const printStem = (name?: string) =>
+  (name ?? "").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "forge-model";
 const slicerLink = (scheme: string, path: string) => {
   const file = encodeURIComponent(`${window.location.origin}${path}`);
   // Bambu Studio registers bambustudioopen:// on macOS and bambustudio://open?file= on Windows/Linux.
@@ -19,7 +20,9 @@ const slicerLink = (scheme: string, path: string) => {
   return `${scheme}://open?file=${file}`;
 };
 
-function PrintMenu({ t, button }: { t: Tokens; button: CSSProperties }) {
+function PrintMenu({ t, button, partName }: { t: Tokens; button: CSSProperties; partName?: string }) {
+  const PRINT_FILE_3MF = `/api/print/${encodeURIComponent(printStem(partName))}.3mf`;
+  const PRINT_FILE_STL = `/api/print/${encodeURIComponent(printStem(partName))}.stl`;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -120,6 +123,7 @@ export default function Ribbon({
   selectedName,
   onExportOnshape,
   exporting,
+  partName,
 }: {
   t: Tokens;
   onCreate: (type: ShapeType) => void;
@@ -129,6 +133,8 @@ export default function Ribbon({
   selectedName: string | null;
   onExportOnshape: () => void;
   exporting: boolean;
+  /** Names the print files. */
+  partName?: string;
 }) {
   const button: CSSProperties = {
     display: "flex",
@@ -198,7 +204,7 @@ export default function Ribbon({
             </span>
             {exporting ? "Sending…" : "Onshape"}
           </button>
-          <PrintMenu t={t} button={button} />
+          <PrintMenu t={t} button={button} partName={partName} />
         </Group>
       </div>
     </div>

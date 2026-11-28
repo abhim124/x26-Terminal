@@ -1,8 +1,9 @@
 "use client";
 
-// Top bar: logo, document name, hand-tracking toggle, sync status, theme toggle.
+// Top bar: logo, part name (click to rename), hand-tracking toggle, sync status, theme toggle.
 
 import type { CSSProperties } from "react";
+import EditableName from "./EditableName";
 import { MoonIcon, SunIcon } from "./icons";
 import type { Theme, Tokens } from "./theme";
 import type { HandState } from "./useHandState";
@@ -27,7 +28,8 @@ export default function AppBar({
   handState,
   handsOn,
   onToggleHands,
-  onshapeUrl,
+  partName,
+  onRename,
 }: {
   t: Tokens;
   theme: Theme;
@@ -36,8 +38,9 @@ export default function AppBar({
   handState: HandState;
   handsOn: boolean;
   onToggleHands: () => void;
-  /** Linked Onshape document (edits there sync back), or null. */
-  onshapeUrl: string | null;
+  /** The part name (undefined = "Untitled part"). It names the Onshape document and print files. */
+  partName: string | undefined;
+  onRename: (name: string) => void;
 }) {
   return (
     <header
@@ -72,7 +75,7 @@ export default function AppBar({
       </div>
 
       <div style={{ fontSize: 13, color: t.muted }}>
-        Untitled part <span style={{ opacity: 0.7 }}>v1</span>
+        <EditableName t={t} name={partName} onRename={onRename} style={{ color: partName ? t.text : t.muted }} />
       </div>
 
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -94,17 +97,6 @@ export default function AppBar({
         >
           ✋ HANDS {handsOn ? "ON" : "OFF"}
         </button>
-        {onshapeUrl && (
-          <a
-            href={onshapeUrl}
-            target="_blank"
-            rel="noreferrer"
-            title="Linked to Onshape: edits made there sync back here. Click to open."
-            style={{ ...badge, color: t.accent, borderColor: t.accent, background: t.accentBg, textDecoration: "none" }}
-          >
-            ⇄ ONSHAPE
-          </a>
-        )}
         <span style={{ ...badge, color: STATUS_COLOR[status], borderColor: STATUS_COLOR[status] }}>
           ● {status.toUpperCase()}
         </span>

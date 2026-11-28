@@ -43,7 +43,9 @@ export async function POST(request: Request) {
       day: "numeric",
     });
     try {
-      const result = await exportSceneToOnshape(scene, `Forge · ${first} · ${stamp}`);
+      // A named part keeps its name as the Onshape document name; otherwise a dated default.
+      const named = typeof scene.name === "string" && scene.name.trim() ? scene.name.trim().slice(0, 80) : "";
+      const result = await exportSceneToOnshape(scene, named || `Forge · ${first} · ${stamp}`);
 
       // Link this document to the scene so edits made in Onshape sync back (lib/onshape-sync.ts).
       // Not for DEMO-mode exports: that scene isn't stored on the server, so there's nothing to sync into.

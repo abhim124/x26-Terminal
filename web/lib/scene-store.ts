@@ -22,7 +22,8 @@ export type Shape = {
   op: ShapeOp;
 };
 
-export type Scene = { shapes: Shape[] };
+/** `name` is the part's name (optional; "Untitled part" when missing). It names the Onshape document and print files. */
+export type Scene = { name?: string; shapes: Shape[] };
 
 export class ValidationError extends Error {}
 export class NotFoundError extends Error {}
@@ -49,7 +50,8 @@ export async function getScene(): Promise<Scene> {
     .maybeSingle();
   if (error) throw new Error(`Failed to load scene: ${error.message}`);
   const scene = data?.data as Scene | undefined;
-  return { shapes: Array.isArray(scene?.shapes) ? scene.shapes : [] };
+  const name = typeof scene?.name === "string" && scene.name.trim() ? scene.name.trim() : undefined;
+  return { ...(name ? { name } : {}), shapes: Array.isArray(scene?.shapes) ? scene.shapes : [] };
 }
 
 export async function saveScene(scene: Scene): Promise<Scene> {
@@ -195,7 +197,7 @@ export async function deleteShape(id: string): Promise<void> {
   const scene = await getScene();
   const next = scene.shapes.filter((s) => s.id !== id);
   if (next.length === scene.shapes.length) throw new NotFoundError(`No shape with id ${id}`);
-  await saveScene({ shapes: next });
+  await saveScene({ ...scene, shapes: next });
 }
 
 /** Remove and return the last shape, or null if the scene is empty. */
@@ -207,5 +209,23 @@ export async function popShape(): Promise<Shape | null> {
 }
 
 export async function resetScene(): Promise<Scene> {
-  return saveScene({ shapes: [] });
+  return saveScene({ shapes: [] }); // starting over also clears the part name
+}
+
+export const MAX_PART_NAME = 80;
+
+/** Rename the part. An empty name clears it (back to "Untitled part"). */
+export async function renameScene(input: unknown): Promise<Scene> {
+  if (input !== null && input !== undefined && typeof input !== "string") throw new ValidationError("name must be a string");
+  const name = String(input ?? "").replace(/\s+/g, " ").trim();
+  if (name.length > MAX_PART_NAME) throw new ValidationError(`name must be at most ${MAX_PART_NAME} characters`);
+  const scene = await getScene();
+  const next: Scene = name ? { name, shapes: scene.shapes } : { shapes: scene.shapes };
+  return saveScene(next);
+}
+
+/** The part name as a safe file name stem ("Headphone stand" → "Headphone-stand"). */
+export function partFileStem(scene: Scene, fallback = "forge-model"): string {
+  const stem = (scene.name ?? "").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60);
+  return stem || fallback;
 }

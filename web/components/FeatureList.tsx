@@ -3,6 +3,7 @@
 // Left panel: BROWSER tree (Bodies / Holes, in feature order) + PROPERTIES of the selected feature.
 // Newest feature flashes for 2 s (flashId comes from useSceneSync).
 
+import EditableName from "@/components/workspace/EditableName";
 import { useState, type ReactNode } from "react";
 import { SHAPE_TYPE_LABEL, formatDims, toVec3, type Shape } from "@/lib/geometry";
 import { Chevron, ShapeIcon } from "./workspace/icons";
@@ -115,12 +116,16 @@ export default function FeatureList({
   selectedId,
   flashId,
   onSelect,
+  partName,
+  onRename,
 }: {
   t: Tokens;
   shapes: Shape[];
   selectedId: string | null;
   flashId: string | null;
   onSelect: (id: string) => void;
+  partName: string | undefined;
+  onRename: (name: string) => void;
 }) {
   const [open, setOpen] = useState({ bodies: true, holes: true });
   const bodies = shapes.filter((s) => s.op !== "subtract");
@@ -146,7 +151,7 @@ export default function FeatureList({
       <div style={{ ...sectionHead(t), borderBottom: `1px solid ${t.border}` }}>BROWSER</div>
       <div style={{ flex: 1, overflowY: "auto", paddingTop: 4 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, height: 28, padding: "0 10px", fontSize: 13, fontWeight: 600 }}>
-          <Chevron open /> Untitled part
+          <Chevron open /> <EditableName t={t} name={partName} onRename={onRename} trigger="doubleClick" style={{ marginLeft: -6 }} />
         </div>
         <Group t={t} label="Bodies" count={bodies.length} open={open.bodies} onToggle={() => setOpen((g) => ({ ...g, bodies: !g.bodies }))}>
           {bodies.map(row)}

@@ -27,7 +27,8 @@ export type Shape = {
   op: "add" | "subtract";
 };
 
-export type Scene = { shapes: Shape[] };
+/** `name`: the part name ("Untitled part" when missing). */
+export type Scene = { name?: string; shapes: Shape[] };
 
 export const TEST_SCENE: Scene = {
   shapes: [

@@ -22,6 +22,7 @@ Do not change the contract without telling the whole team.
 
 ```json
 {
+  "name": "Headphone stand",
   "shapes": [
     {
       "id": "s1",
@@ -43,6 +44,7 @@ Do not change the contract without telling the whole team.
 | `dims` | box: `{x, y, z}` · cylinder and cone: `{radius, height}` · sphere: `{radius}` · pyramid: `{x, y, z}` (rectangular base x by z, height y, apex up; `position` is the centre of its bounding box) |
 | `op` | `add` (solid) or `subtract` (hole cut from every `add` shape it overlaps) |
 | `name` | Short human label, shown in the feature list and used by voice ("the base plate") |
+| top-level `name` | Optional part name (missing = "Untitled part"). Names the Onshape document and the print files. Reset clears it. |
 
 Shape order = feature list order. Undo removes the last shape.
 
@@ -51,6 +53,7 @@ Shape order = feature list order. Undo removes the last shape.
 | Method | Route | Body | Returns |
 | --- | --- | --- | --- |
 | GET | `/api/scene` | — | the scene |
+| PATCH | `/api/scene` | `{ name }` (`""` clears it) | the scene, with the part renamed |
 | POST | `/api/shapes` | shape without `id` | the created shape (server assigns `id`) |
 | PATCH | `/api/shapes/:id` | any of `name, dims, position, rotation, color, op` | the updated shape |
 | DELETE | `/api/shapes/:id` | — | `{ ok: true }` |

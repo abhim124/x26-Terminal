@@ -30,7 +30,7 @@ type Shape = {
   color: string;
   op: "add" | "subtract";
 };
-type Scene = { shapes: Shape[] };
+type Scene = { name?: string; shapes: Shape[] };
 type Args = Record<string, unknown>;
 
 class ToolError extends Error {}
@@ -235,6 +235,9 @@ function cardFor(tool: string, r: Result): Glance {
     add_shape: "Added", modify_shape: "Updated", delete_shape: "Deleted", cut_hole: "Hole cut",
     undo: "Undone", get_scene: "Model", reset_scene: "Cleared", export_model: "In Onshape", send_to_printer: "To printer",
   };
+  if (tool === "name_part") {
+    return card(r.part_name ? "Named" : "Name cleared", [["Part", String(r.part_name ?? "Untitled part")], total(n)]);
+  }
   if (typeof r.slicer === "string") {
     return card(r.opened ? `In ${r.slicer}` : "Couldn't open", [
       ["Slicer", r.opened ? `${r.slicer} opened with the model` : `${r.slicer} didn't open`],
@@ -559,11 +562,27 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     };
   },
 
+  async name_part(a) {
+    // Name the part. The name shows in Forge and becomes the Onshape document name and the print file
+    // name in Bambu Studio. An empty name goes back to "Untitled part".
+    const name = (str(a.name) ?? "").replace(/^["'“”‘’]+|["'“”‘’.]+$/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
+    const scene = await api<Scene>("PATCH", "/api/scene", { name });
+    return {
+      message: name
+        ? `Named the part “${name}”. Onshape and Bambu Studio will use that name.`
+        : "Cleared the name: it's Untitled part again.",
+      part_name: scene.name ?? null,
+      total_shapes: scene.shapes.length,
+    };
+  },
+
   async get_scene() {
     const scene = await getScene();
-    if (!scene.shapes.length) return { message: "The model is empty.", shapes: [], total_shapes: 0 };
+    const called = scene.name ? `The part is called “${scene.name}”. ` : "The part has no name yet. ";
+    if (!scene.shapes.length) return { message: `${called}The model is empty.`, part_name: scene.name ?? null, shapes: [], total_shapes: 0 };
     return {
-      message: `${scene.shapes.length} shape${scene.shapes.length === 1 ? "" : "s"}: ${scene.shapes
+      part_name: scene.name ?? null,
+      message: `${called}${scene.shapes.length} shape${scene.shapes.length === 1 ? "" : "s"}: ${scene.shapes
         .map((s) => `${s.name} (${s.id}, ${s.op === "subtract" ? "hole" : s.type}, ${sizeText(s)})`)
         .join("; ")}.`,
       shapes: scene.shapes.map(summarise),
@@ -603,7 +622,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     }
     // ~/Forge, not ~/Downloads: macOS asks permission before a background app writes to Downloads.
     const dir = join(homedir(), "Forge");
-    const base = (solids[0]!.name || "forge-model").replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "forge-model";
+    const base = (scene.name || solids[0]!.name || "forge-model").replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "forge-model";
     const stamp = new Date().toISOString().slice(11, 19).replace(/:/g, "");
     const file = join(dir, `${base}-${stamp}.stl`);
     try {
@@ -780,7 +799,11 @@ async function doBuildPart(a: Args): Promise<Result> {
     const why = err instanceof Error ? err.message : String(err);
     throw new ToolError(`Couldn't build ${partName}, so nothing was added: ${why}`);
   }
-  const scene = await getScene();
+  let scene = await getScene();
+  // A freshly built object names an untitled part ("design a phone stand" → "Phone stand").
+  if (!scene.name && str(a.name)) {
+    scene = await api<Scene>("PATCH", "/api/scene", { name: str(a.name)!.slice(0, 80) }).catch(() => scene);
+  }
   const holes = pieces.filter((p) => p.kind === "hole").length;
   return {
     message: `Built ${partName}: ${pieces.length - holes} solid piece${pieces.length - holes === 1 ? "" : "s"}${holes ? ` and ${holes} hole${holes === 1 ? "" : "s"}` : ""}. The model has ${scene.shapes.length} shapes.`,

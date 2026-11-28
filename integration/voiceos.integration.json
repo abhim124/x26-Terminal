@@ -469,7 +469,7 @@
     {
       "name": "modify_shape",
       "title": "Change a shape",
-      "description": "Change a shape's size, position, rotation or colour. Use when the user says make it taller, wider, move, rotate, resize, rename or recolour. Identify the shape by id or name (“the upright”, “the base plate”); omit `shape` for the most recently added one (“it”). For relative size changes use add_width / add_height / add_depth / add_radius (“make the upright 10 taller” → shape “upright”, add_height 10); for absolute sizes (“make it 70 tall”) use width / height / depth / radius. Use move_x/move_y/move_z for relative moves (“move it left 20” → move_x -20) and pos_x/pos_y/pos_z for absolute positions. Rotations are degrees. Growing the height keeps the bottom where it is. To move a shape onto another one, set on_top_of (and optionally align, offset_x, offset_z).",
+      "description": "Change a shape's size, position, rotation or colour. Use when the user says make it taller, wider, move, rotate, resize, rename or recolour. Identify the shape by id or name (“the upright”, “the base plate”); omit `shape` for the most recently added one (“it”). For relative size changes use add_width / add_height / add_depth / add_radius (“make the upright 10 taller” → shape “upright”, add_height 10); for absolute sizes (“make it 70 tall”) use width / height / depth / radius. Use move_x/move_y/move_z for relative moves (“move it left 20” → move_x -20) and pos_x/pos_y/pos_z for absolute positions. Rotations are degrees. Growing the height keeps the bottom where it is. To move a shape onto another one, set on_top_of (and optionally align, offset_x, offset_z). To name the whole part (not one shape), use name_part.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -672,9 +672,27 @@
       }
     },
     {
+      "name": "name_part",
+      "title": "Name the part",
+      "description": "Name (or rename) the part being designed. Use whenever the user gives the model or part a name, however they say it: call it a headphone stand, name this the motor bracket, rename the part to Desk Hook v2, this is my phone holder, title it X, save it as X. The name shows at the top of Forge and becomes the Onshape document name and the file name Bambu Studio opens. Use the user's words for the name, in title case, without filler (\"call it a headphone stand\" → \"Headphone stand\"). This names the whole part; to rename one shape, use modify_shape. An empty name clears it back to Untitled part.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "The part's name, e.g. “Headphone stand”. Empty string to clear."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
       "name": "get_scene",
       "title": "List the model",
-      "description": "List every shape with its id, name, size and position. Call this before modifying or deleting so you can find “the cylinder”, and before placing a shape or hole relative to another part.",
+      "description": "List every shape with its id, name, size and position. Call this before modifying or deleting so you can find “the cylinder”, and before placing a shape or hole relative to another part. It also says what the part is called.",
       "inputSchema": {
         "type": "object",
         "properties": {},
