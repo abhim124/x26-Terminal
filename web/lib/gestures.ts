@@ -28,6 +28,9 @@ export const PINCH_RELEASE = 0.45;
 // Rotation tuning.
 export const ROTATE_SWEEP_RADIANS = Math.PI; // full frame width of hand travel = half a turn
 export const ROTATE_DEAD_ZONE = 0.002; // per-frame movement (in frame widths) treated as jitter
+// Direction flips. Set to false to un-flip one axis if it feels backwards on stage.
+export const INVERT_X = true; // left/right
+export const INVERT_Y = true; // up/down
 
 // Zoom tuning.
 export const ZOOM_DEAD_ZONE = 0.004; // ignore per-frame size changes under 0.4%
@@ -125,7 +128,9 @@ export function rotateDelta(
   const mag = Math.hypot(mx, my);
   if (mag <= deadZone) return { dx: 0, dy: 0 };
   const k = (mag - deadZone) / mag;
-  return { dx: mx * k * sweep, dy: my * k * sweep };
+  const sx = INVERT_X ? -1 : 1;
+  const sy = INVERT_Y ? -1 : 1;
+  return { dx: sx * mx * k * sweep, dy: sy * my * k * sweep };
 }
 
 /**
