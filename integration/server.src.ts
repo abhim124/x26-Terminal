@@ -199,8 +199,21 @@ const total = (n: number): [string, string] => ["Total shapes", String(n)];
 
 /** Header + key/value card for a result, chosen per tool from what it returned. */
 function cardFor(tool: string, r: Result): Glance {
-  const shape = (r.shape ?? r.removed ?? r.deleted) as ReturnType<typeof summarise> | undefined;
   const n = (r.total_shapes as number | undefined) ?? 0;
+  if (r.needs_confirmation) {
+    const p = r.preview as { type: ShapeType; dims: Dims; name?: string } | undefined;
+    if (p) {
+      const label = p.type[0]!.toUpperCase() + p.type.slice(1);
+      return card("Confirm?", [
+        ["Shape", p.name ? `${label} · ${p.name}` : label],
+        ["Size", sizeText({ type: p.type, dims: p.dims } as Shape)],
+        ["Next", "Say yes to build it"],
+      ]);
+    }
+    return card("Confirm?", [["Clears", `${n} shape${n === 1 ? "" : "s"}`], ["Next", "Say yes to clear"]]);
+  }
+  if (tool === "confirm_action") tool = r.shape ? "add_shape" : "reset_scene";
+  const shape = (r.shape ?? r.removed ?? r.deleted) as ReturnType<typeof summarise> | undefined;
   const status: Record<string, string> = {
     add_shape: "Added", modify_shape: "Updated", delete_shape: "Deleted", cut_hole: "Hole cut",
     undo: "Undone", get_scene: "Model", reset_scene: "Cleared",
@@ -222,26 +235,27 @@ function cardFor(tool: string, r: Result): Glance {
 
 const handlers: Record<string, (a: Args) => Promise<Result>> = {
   async add_shape(a) {
-    const type = shapeType(a.type);
-    const dims = buildDims(type, a);
-    const body: Record<string, unknown> = { type, dims };
-    const name = str(a.name);
-    if (name) body.name = name;
-    const px = num(a.pos_x, "pos_x"), py = num(a.pos_y, "pos_y"), pz = num(a.pos_z, "pos_z");
-    if (px !== undefined || py !== undefined || pz !== undefined) {
-      const restY = type === "box" ? dims.y! / 2 : type === "sphere" ? dims.radius! : dims.height! / 2;
-      body.position = [px ?? 0, py ?? restY, pz ?? 0];
+    const body = buildAddBody(a);
+    if (SPOKEN_CONFIRM) {
+      setPending("add_shape", a);
+      return {
+        message: `Ready to add ${describeAddBody(body)}. Ask the user to confirm, and call confirm_action only after they say yes.`,
+        needs_confirmation: true,
+        preview: body,
+      };
     }
-    const color = str(a.color);
-    if (color) body.color = color;
+    return doAddShape(body);
+  },
 
-    const shape = await api<Shape>("POST", "/api/shapes", body);
-    const scene = await getScene();
-    return {
-      message: `Added ${shape.name}, a ${shape.type} ${sizeText(shape)}. The model has ${scene.shapes.length} shape${scene.shapes.length === 1 ? "" : "s"}.`,
-      shape: summarise(shape),
-      total_shapes: scene.shapes.length,
-    };
+  async confirm_action() {
+    const p = pending;
+    if (!p || p.expires < Date.now()) {
+      pending = null;
+      throw new ToolError("There's nothing waiting to be confirmed. Ask again what to build.");
+    }
+    pending = null;
+    if (p.tool === "add_shape") return doAddShape(buildAddBody(p.args));
+    return doReset();
   },
 
   async modify_shape(a) {
@@ -370,11 +384,72 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     };
   },
 
-  async reset_scene() {
-    await api("POST", "/api/reset");
-    return { message: "Cleared the model.", total_shapes: 0 };
+  async reset_scene(a) {
+    if (SPOKEN_CONFIRM) {
+      const scene = await getScene();
+      setPending("reset_scene", a);
+      return {
+        message: `Ready to clear the whole model (${scene.shapes.length} shape${scene.shapes.length === 1 ? "" : "s"}). This can't be undone. Ask the user to confirm, and call confirm_action only after they say yes.`,
+        needs_confirmation: true,
+        total_shapes: scene.shapes.length,
+      };
+    }
+    return doReset();
   },
 };
+
+// ---------- spoken confirmation ----------
+// VoiceOS only shows manifest confirmation cards for apps installed from a folder. When Forge runs as a
+// custom MCP server those cards don't exist, so add_shape and reset_scene return a preview instead and
+// wait for confirm_action. Installed from a folder, the manifest passes --no-spoken-confirm and the
+// cards do the confirming.
+
+const SPOKEN_CONFIRM = !process.argv.includes("--no-spoken-confirm");
+const PENDING_TTL_MS = 2 * 60 * 1000;
+let pending: { tool: "add_shape" | "reset_scene"; args: Args; expires: number } | null = null;
+
+function setPending(tool: "add_shape" | "reset_scene", args: Args) {
+  pending = { tool, args: { ...args }, expires: Date.now() + PENDING_TTL_MS };
+}
+
+/** Validates add_shape arguments and builds the API body (throws ToolError on bad input). */
+function buildAddBody(a: Args): Record<string, unknown> & { type: ShapeType; dims: Dims } {
+  const type = shapeType(a.type);
+  const dims = buildDims(type, a);
+  const body: Record<string, unknown> & { type: ShapeType; dims: Dims } = { type, dims };
+  const name = str(a.name);
+  if (name) body.name = name;
+  const px = num(a.pos_x, "pos_x"), py = num(a.pos_y, "pos_y"), pz = num(a.pos_z, "pos_z");
+  if (px !== undefined || py !== undefined || pz !== undefined) {
+    body.position = [px ?? 0, py ?? shapeHeightOf(type, dims) / 2, pz ?? 0];
+  }
+  const color = str(a.color);
+  if (color) body.color = color;
+  return body;
+}
+
+function describeAddBody(body: { type: ShapeType; dims: Dims; name?: unknown; position?: unknown }): string {
+  const fake = { type: body.type, dims: body.dims } as Shape;
+  const where = Array.isArray(body.position)
+    ? `with its centre at (${(body.position as number[]).map(round).join(", ")}) mm`
+    : "sitting on the grid at the centre";
+  return `a ${body.type} ${sizeText(fake)}${body.name ? ` called ${body.name}` : ""}, ${where}`;
+}
+
+async function doAddShape(body: Record<string, unknown>): Promise<Result> {
+  const shape = await api<Shape>("POST", "/api/shapes", body);
+  const scene = await getScene();
+  return {
+    message: `Added ${shape.name}, a ${shape.type} ${sizeText(shape)}. The model has ${scene.shapes.length} shape${scene.shapes.length === 1 ? "" : "s"}.`,
+    shape: summarise(shape),
+    total_shapes: scene.shapes.length,
+  };
+}
+
+async function doReset(): Promise<Result> {
+  await api("POST", "/api/reset");
+  return { message: "Cleared the model.", total_shapes: 0 };
+}
 
 // ---------- MCP server ----------
 

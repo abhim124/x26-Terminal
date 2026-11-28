@@ -27,7 +27,7 @@ const host = new URL(apiUrl).hostname;
 const domains = manifest.permissions.flatMap((p: { kind: string; domains?: string[] }) => (p.kind === "network" ? p.domains ?? [] : []));
 check(domains.includes(host), `network permission covers ${host}`);
 
-const expected = ["add_shape", "modify_shape", "delete_shape", "cut_hole", "undo", "get_scene", "reset_scene"];
+const expected = ["add_shape", "confirm_action", "modify_shape", "delete_shape", "cut_hole", "undo", "get_scene", "reset_scene"];
 const names = manifest.tools.map((t) => t.name);
 check(expected.every((n) => names.includes(n)) && names.length === expected.length, `tools are exactly ${expected.join(", ")}`);
 
@@ -106,11 +106,26 @@ if (process.argv.includes("--live")) {
   console.log("\nLive run (adds and then removes its own shapes)");
   const before = (scene.structuredContent?.total_shapes as number) ?? 0;
 
-  const added = await call("add_shape", { type: "box", name: "Verify plate", width: "100", height: "20", depth: "60" });
-  check(!added.isError, `add_shape (numbers as strings, like a card edit) → ${msg(added)}`);
+  const nothing = await call("confirm_action");
+  check(nothing.isError, `confirm_action with nothing pending is refused → ${nothing.content[0]?.text}`);
 
-  const cyl = await call("add_shape", { type: "cylinder", radius: 10, height: 40, pos_x: 30, pos_y: 40 });
-  check(!cyl.isError, `add_shape cylinder with position → ${msg(cyl)}`);
+  const preview = await call("add_shape", { type: "box", name: "Verify plate", width: "100", height: "20", depth: "60" });
+  const stillSame = ((await call("get_scene")).structuredContent?.total_shapes as number) === before;
+  check(!preview.isError && preview.structuredContent?.needs_confirmation === true && stillSame,
+    `add_shape only previews until confirmed → ${msg(preview)}`);
+  const added = await call("confirm_action");
+  check(!added.isError && !!added.structuredContent?.shape, `confirm_action builds it → ${msg(added)}`);
+
+  await call("add_shape", { type: "cylinder", radius: 10, height: 40, pos_x: 30, pos_y: 40 });
+  const cyl = await call("confirm_action");
+  check(!cyl.isError, `add_shape cylinder with position, confirmed → ${msg(cyl)}`);
+
+  const resetPreview = await call("reset_scene");
+  const notCleared = ((await call("get_scene")).structuredContent?.total_shapes as number) === before + 2;
+  check(!resetPreview.isError && resetPreview.structuredContent?.needs_confirmation === true && notCleared,
+    `reset_scene only previews until confirmed → ${msg(resetPreview)}`);
+  // Replace the pending reset with a harmless add preview so cleanup never clears other people's shapes.
+  await call("add_shape", { type: "sphere", radius: 1 });
 
   const mod = await call("modify_shape", { shape: "the verify plate", height: 30, move_x: -10 });
   const modShape = mod.structuredContent?.shape as { dims: { y: number }; position_mm: number[] } | undefined;

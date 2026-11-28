@@ -5,17 +5,54 @@
   "name": "Forge",
   "summary": "Build a 3D CAD model by voice: add boxes, cylinders, spheres and cones, cut holes, move and resize parts.",
   "description": "Forge is a browser CAD modeller you drive with your voice. Say “add a box 100 by 60 by 20”, “make the base plate taller”, “cut a 10 millimetre hole through it”, “delete the cylinder” or “undo”. Every size is in millimetres. The model updates live in the Forge viewer.",
-  "categories": ["productivity", "design"],
-  "supportedPlatforms": ["darwin"],
+  "categories": [
+    "productivity",
+    "design"
+  ],
+  "supportedPlatforms": [
+    "darwin"
+  ],
   "icon": "icon.png",
-  "publisher": { "id": "x26-terminal", "name": "Terminal X26" },
-  "runtime": { "kind": "local-mcp", "command": "bun", "args": ["server.ts"] },
-  "auth": { "kind": "none" },
-  "permissions": [{ "kind": "network", "domains": ["web-roan-ten-19.vercel.app"] }],
+  "publisher": {
+    "id": "x26-terminal",
+    "name": "Terminal X26"
+  },
+  "runtime": {
+    "kind": "local-mcp",
+    "command": "bun",
+    "args": [
+      "server.ts",
+      "--no-spoken-confirm"
+    ]
+  },
+  "auth": {
+    "kind": "none"
+  },
+  "permissions": [
+    {
+      "kind": "network",
+      "domains": [
+        "web-roan-ten-19.vercel.app"
+      ]
+    }
+  ],
   "asr": {
     "vocabulary": [
-      "Forge", "box", "cylinder", "sphere", "cone", "millimetre", "millimetres", "mm",
-      "base plate", "upright", "bracket", "mounting hole", "radius", "diameter", "extrude"
+      "Forge",
+      "box",
+      "cylinder",
+      "sphere",
+      "cone",
+      "millimetre",
+      "millimetres",
+      "mm",
+      "base plate",
+      "upright",
+      "bracket",
+      "mounting hole",
+      "radius",
+      "diameter",
+      "extrude"
     ]
   },
   "intents": [
@@ -34,7 +71,9 @@
           "Remove the last thing I added"
         ]
       },
-      "response": { "en": "Undoing." }
+      "response": {
+        "en": "Undoing."
+      }
     },
     {
       "name": "show_model",
@@ -51,7 +90,9 @@
           "How many shapes are there"
         ]
       },
-      "response": { "en": "Checking the model." }
+      "response": {
+        "en": "Checking the model."
+      }
     },
     {
       "name": "add_box_dimensions",
@@ -68,12 +109,40 @@
         ]
       },
       "slots": {
-        "width": { "type": "number", "required": true, "examples": ["100", "50", "120"] },
-        "height": { "type": "number", "required": true, "examples": ["60", "20", "10"] },
-        "depth": { "type": "number", "required": true, "examples": ["20", "60", "40"] }
+        "width": {
+          "type": "number",
+          "required": true,
+          "examples": [
+            "100",
+            "50",
+            "120"
+          ]
+        },
+        "height": {
+          "type": "number",
+          "required": true,
+          "examples": [
+            "60",
+            "20",
+            "10"
+          ]
+        },
+        "depth": {
+          "type": "number",
+          "required": true,
+          "examples": [
+            "20",
+            "60",
+            "40"
+          ]
+        }
       },
-      "fixedArgs": { "type": "box" },
-      "response": { "en": "Adding the box." }
+      "fixedArgs": {
+        "type": "box"
+      },
+      "response": {
+        "en": "Adding the box."
+      }
     },
     {
       "name": "delete_last_shape",
@@ -89,29 +158,69 @@
           "Get rid of that"
         ]
       },
-      "response": { "en": "Deleting it." }
+      "response": {
+        "en": "Deleting it."
+      }
     }
   ],
   "tools": [
     {
       "name": "add_shape",
       "title": "Add a shape",
-      "description": "Add a 3D shape to the model. Use when the user says add, create, make or put a box, cylinder, sphere or cone. All sizes are millimetres. For a box “A by B by C”, A is width (X), B is height (Y, up) and C is depth (Z). For a cylinder or cone give radius and height (half of any diameter the user says). For a sphere give radius. Give the shape a short name if the user calls it something (“the base plate”). Leave the position out to sit it on the grid at the centre; to stack it on another shape, call get_scene first and set pos_y.",
+      "description": "Add a 3D shape to the model. Use when the user says add, create, make or put a box, cylinder, sphere or cone. All sizes are millimetres. For a box “A by B by C”, A is width (X), B is height (Y, up) and C is depth (Z). For a cylinder or cone give radius and height (half of any diameter the user says). For a sphere give radius. Give the shape a short name if the user calls it something (“the base plate”). Leave the position out to sit it on the grid at the centre; to stack it on another shape, call get_scene first and set pos_y. If the result has needs_confirmation, read its message to the user and call confirm_action only after they say yes; if they want changes, call add_shape again with the new values.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "type": { "type": "string", "enum": ["box", "cylinder", "sphere", "cone"], "description": "Shape type." },
-          "name": { "type": "string", "description": "Short label, e.g. “Base plate”. Omit to auto-name (“Box 1”)." },
-          "width": { "type": "number", "description": "Box only: size along X in mm (first number of “A by B by C”)." },
-          "height": { "type": "number", "description": "Box: size along Y (up) in mm, the second number. Cylinder or cone: height in mm." },
-          "depth": { "type": "number", "description": "Box only: size along Z in mm (third number)." },
-          "radius": { "type": "number", "description": "Cylinder, cone or sphere: radius in mm (half the diameter)." },
-          "pos_x": { "type": "number", "description": "Centre X in mm. Omit for 0." },
-          "pos_y": { "type": "number", "description": "Centre Y (height of the centre above the grid) in mm. Omit to rest on the grid." },
-          "pos_z": { "type": "number", "description": "Centre Z in mm. Omit for 0." },
-          "color": { "type": "string", "description": "CSS colour, e.g. “#9ca3af” or “steelblue”. Usually omitted." }
+          "type": {
+            "type": "string",
+            "enum": [
+              "box",
+              "cylinder",
+              "sphere",
+              "cone"
+            ],
+            "description": "Shape type."
+          },
+          "name": {
+            "type": "string",
+            "description": "Short label, e.g. “Base plate”. Omit to auto-name (“Box 1”)."
+          },
+          "width": {
+            "type": "number",
+            "description": "Box only: size along X in mm (first number of “A by B by C”)."
+          },
+          "height": {
+            "type": "number",
+            "description": "Box: size along Y (up) in mm, the second number. Cylinder or cone: height in mm."
+          },
+          "depth": {
+            "type": "number",
+            "description": "Box only: size along Z in mm (third number)."
+          },
+          "radius": {
+            "type": "number",
+            "description": "Cylinder, cone or sphere: radius in mm (half the diameter)."
+          },
+          "pos_x": {
+            "type": "number",
+            "description": "Centre X in mm. Omit for 0."
+          },
+          "pos_y": {
+            "type": "number",
+            "description": "Centre Y (height of the centre above the grid) in mm. Omit to rest on the grid."
+          },
+          "pos_z": {
+            "type": "number",
+            "description": "Centre Z in mm. Omit for 0."
+          },
+          "color": {
+            "type": "string",
+            "description": "CSS colour, e.g. “#9ca3af” or “steelblue”. Usually omitted."
+          }
         },
-        "required": ["type"]
+        "required": [
+          "type"
+        ]
       },
       "confirmation": {
         "schemaVersion": 1,
@@ -119,25 +228,88 @@
           "type": "card",
           "title": "Add to the model",
           "children": [
-            { "type": "textField", "bind": "{{name}}", "label": "Name", "placeholder": "Auto" },
-            { "type": "select", "bind": "{{type}}", "label": "Type", "required": true, "options": [
-              { "label": "Box", "value": "box" },
-              { "label": "Cylinder", "value": "cylinder" },
-              { "label": "Sphere", "value": "sphere" },
-              { "label": "Cone", "value": "cone" }
-            ] },
-            { "type": "textField", "bind": "{{width}}", "label": "Width X (mm)", "placeholder": "Box only" },
-            { "type": "textField", "bind": "{{height}}", "label": "Height Y (mm)", "placeholder": "Box, cylinder, cone" },
-            { "type": "textField", "bind": "{{depth}}", "label": "Depth Z (mm)", "placeholder": "Box only" },
-            { "type": "textField", "bind": "{{radius}}", "label": "Radius (mm)", "placeholder": "Cylinder, cone, sphere" }
+            {
+              "type": "textField",
+              "bind": "{{name}}",
+              "label": "Name",
+              "placeholder": "Auto"
+            },
+            {
+              "type": "select",
+              "bind": "{{type}}",
+              "label": "Type",
+              "required": true,
+              "options": [
+                {
+                  "label": "Box",
+                  "value": "box"
+                },
+                {
+                  "label": "Cylinder",
+                  "value": "cylinder"
+                },
+                {
+                  "label": "Sphere",
+                  "value": "sphere"
+                },
+                {
+                  "label": "Cone",
+                  "value": "cone"
+                }
+              ]
+            },
+            {
+              "type": "textField",
+              "bind": "{{width}}",
+              "label": "Width X (mm)",
+              "placeholder": "Box only"
+            },
+            {
+              "type": "textField",
+              "bind": "{{height}}",
+              "label": "Height Y (mm)",
+              "placeholder": "Box, cylinder, cone"
+            },
+            {
+              "type": "textField",
+              "bind": "{{depth}}",
+              "label": "Depth Z (mm)",
+              "placeholder": "Box only"
+            },
+            {
+              "type": "textField",
+              "bind": "{{radius}}",
+              "label": "Radius (mm)",
+              "placeholder": "Cylinder, cone, sphere"
+            }
           ],
           "footer": [
-            { "type": "actions", "items": [
-              { "label": "Cancel", "role": "cancel" },
-              { "label": "Build", "role": "confirm", "color": "accent" }
-            ] }
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Build",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
           ]
         }
+      }
+    },
+    {
+      "name": "confirm_action",
+      "title": "Confirm",
+      "description": "Carry out the add or clear that add_shape or reset_scene just previewed. Call ONLY after the user says yes, build it, do it, confirm, go ahead or sounds good to that preview. Never call it on your own.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
       }
     },
     {
@@ -147,22 +319,70 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "shape": { "type": "string", "description": "Which shape: id (“s2”) or name (“base plate”, “the cylinder”). Omit for the most recent shape." },
-          "name": { "type": "string", "description": "New name, only when renaming." },
-          "width": { "type": "number", "description": "Box: new X size in mm." },
-          "height": { "type": "number", "description": "Box: new Y size. Cylinder or cone: new height. mm." },
-          "depth": { "type": "number", "description": "Box: new Z size in mm." },
-          "radius": { "type": "number", "description": "Cylinder, cone or sphere: new radius in mm." },
-          "pos_x": { "type": "number", "description": "New absolute centre X in mm." },
-          "pos_y": { "type": "number", "description": "New absolute centre Y in mm." },
-          "pos_z": { "type": "number", "description": "New absolute centre Z in mm." },
-          "move_x": { "type": "number", "description": "Move along X by this many mm (right is +)." },
-          "move_y": { "type": "number", "description": "Move along Y by this many mm (up is +)." },
-          "move_z": { "type": "number", "description": "Move along Z by this many mm (towards the viewer is +)." },
-          "rot_x": { "type": "number", "description": "New rotation about X in degrees." },
-          "rot_y": { "type": "number", "description": "New rotation about Y in degrees." },
-          "rot_z": { "type": "number", "description": "New rotation about Z in degrees." },
-          "color": { "type": "string", "description": "New CSS colour." }
+          "shape": {
+            "type": "string",
+            "description": "Which shape: id (“s2”) or name (“base plate”, “the cylinder”). Omit for the most recent shape."
+          },
+          "name": {
+            "type": "string",
+            "description": "New name, only when renaming."
+          },
+          "width": {
+            "type": "number",
+            "description": "Box: new X size in mm."
+          },
+          "height": {
+            "type": "number",
+            "description": "Box: new Y size. Cylinder or cone: new height. mm."
+          },
+          "depth": {
+            "type": "number",
+            "description": "Box: new Z size in mm."
+          },
+          "radius": {
+            "type": "number",
+            "description": "Cylinder, cone or sphere: new radius in mm."
+          },
+          "pos_x": {
+            "type": "number",
+            "description": "New absolute centre X in mm."
+          },
+          "pos_y": {
+            "type": "number",
+            "description": "New absolute centre Y in mm."
+          },
+          "pos_z": {
+            "type": "number",
+            "description": "New absolute centre Z in mm."
+          },
+          "move_x": {
+            "type": "number",
+            "description": "Move along X by this many mm (right is +)."
+          },
+          "move_y": {
+            "type": "number",
+            "description": "Move along Y by this many mm (up is +)."
+          },
+          "move_z": {
+            "type": "number",
+            "description": "Move along Z by this many mm (towards the viewer is +)."
+          },
+          "rot_x": {
+            "type": "number",
+            "description": "New rotation about X in degrees."
+          },
+          "rot_y": {
+            "type": "number",
+            "description": "New rotation about Y in degrees."
+          },
+          "rot_z": {
+            "type": "number",
+            "description": "New rotation about Z in degrees."
+          },
+          "color": {
+            "type": "string",
+            "description": "New CSS colour."
+          }
         },
         "required": []
       }
@@ -174,7 +394,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "shape": { "type": "string", "description": "Which shape: id (“s2”) or name. Omit for the most recent shape." }
+          "shape": {
+            "type": "string",
+            "description": "Which shape: id (“s2”) or name. Omit for the most recent shape."
+          }
         },
         "required": []
       }
@@ -186,48 +409,105 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "radius": { "type": "number", "description": "Hole radius in mm (half the diameter)." },
-          "pos_x": { "type": "number", "description": "Hole centre X in mm. Omit for 0." },
-          "pos_y": { "type": "number", "description": "Hole centre Y in mm. Omit for a through-hole along Y." },
-          "pos_z": { "type": "number", "description": "Hole centre Z in mm. Omit for 0." },
-          "axis": { "type": "string", "enum": ["x", "y", "z"], "description": "Direction the hole runs. Default y (vertical)." },
-          "depth": { "type": "number", "description": "Hole length in mm. Omit to go all the way through the model." },
-          "name": { "type": "string", "description": "Short label, e.g. “Mounting hole 1”. Omit to auto-name." }
+          "radius": {
+            "type": "number",
+            "description": "Hole radius in mm (half the diameter)."
+          },
+          "pos_x": {
+            "type": "number",
+            "description": "Hole centre X in mm. Omit for 0."
+          },
+          "pos_y": {
+            "type": "number",
+            "description": "Hole centre Y in mm. Omit for a through-hole along Y."
+          },
+          "pos_z": {
+            "type": "number",
+            "description": "Hole centre Z in mm. Omit for 0."
+          },
+          "axis": {
+            "type": "string",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "description": "Direction the hole runs. Default y (vertical)."
+          },
+          "depth": {
+            "type": "number",
+            "description": "Hole length in mm. Omit to go all the way through the model."
+          },
+          "name": {
+            "type": "string",
+            "description": "Short label, e.g. “Mounting hole 1”. Omit to auto-name."
+          }
         },
-        "required": ["radius"]
+        "required": [
+          "radius"
+        ]
       }
     },
     {
       "name": "undo",
       "title": "Undo",
       "description": "Undo the last change. Use when the user says undo or go back. Removes the most recently added shape.",
-      "inputSchema": { "type": "object", "properties": {}, "required": [] }
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
     },
     {
       "name": "get_scene",
       "title": "List the model",
       "description": "List every shape with its id, name, size and position. Call this before modifying or deleting so you can find “the cylinder”, and before placing a shape or hole relative to another part.",
-      "inputSchema": { "type": "object", "properties": {}, "required": [] },
-      "annotations": { "readOnlyHint": true }
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
     },
     {
       "name": "reset_scene",
       "title": "Clear the model",
-      "description": "Clear the whole model. Use only when the user says start over or clear everything.",
-      "inputSchema": { "type": "object", "properties": {}, "required": [] },
+      "description": "Clear the whole model. Use only when the user says start over or clear everything. If the result has needs_confirmation, ask the user and call confirm_action only after they say yes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
       "confirmation": {
         "schemaVersion": 1,
         "root": {
           "type": "card",
           "title": "Clear the whole model?",
           "children": [
-            { "type": "text", "text": "Every shape will be removed. This can't be undone.", "variant": "body", "maxLines": 2 }
+            {
+              "type": "text",
+              "text": "Every shape will be removed. This can't be undone.",
+              "variant": "body",
+              "maxLines": 2
+            }
           ],
           "footer": [
-            { "type": "actions", "items": [
-              { "label": "Cancel", "role": "cancel" },
-              { "label": "Clear", "role": "confirm", "color": "accent" }
-            ] }
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Clear",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
           ]
         }
       }
