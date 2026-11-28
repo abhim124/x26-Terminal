@@ -47,7 +47,12 @@
           "title": "Add to the model",
           "children": [
             { "type": "textField", "bind": "{{name}}", "label": "Name", "placeholder": "Auto" },
-            { "type": "textField", "bind": "{{type}}", "label": "Type (box, cylinder, sphere, cone)" },
+            { "type": "select", "bind": "{{type}}", "label": "Type", "required": true, "options": [
+              { "label": "Box", "value": "box" },
+              { "label": "Cylinder", "value": "cylinder" },
+              { "label": "Sphere", "value": "sphere" },
+              { "label": "Cone", "value": "cone" }
+            ] },
             { "type": "textField", "bind": "{{width}}", "label": "Width X (mm)", "placeholder": "Box only" },
             { "type": "textField", "bind": "{{height}}", "label": "Height Y (mm)", "placeholder": "Box, cylinder, cone" },
             { "type": "textField", "bind": "{{depth}}", "label": "Depth Z (mm)", "placeholder": "Box only" },

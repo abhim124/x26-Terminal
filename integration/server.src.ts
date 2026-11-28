@@ -179,6 +179,47 @@ function halfExtents(s: Shape): Vec3 {
 
 type Result = { message: string; [key: string]: unknown };
 
+// ---------- result cards (VoiceOS "glance": 1–3 blocks under _voiceos_glance in the JSON text) ----------
+
+type Glance = { _voiceos_glance: { blocks: unknown[] } };
+
+function card(status: string, pairs: Array<[string, string]>): Glance {
+  return {
+    _voiceos_glance: {
+      blocks: [
+        { type: "header", title: "Forge", trailing: status },
+        { type: "keyValue", pairs: pairs.slice(0, 5) },
+      ],
+    },
+  };
+}
+
+const shapeLabel = (s: Shape) => (s.op === "subtract" ? "Hole" : s.type[0]!.toUpperCase() + s.type.slice(1));
+const total = (n: number): [string, string] => ["Total shapes", String(n)];
+
+/** Header + key/value card for a result, chosen per tool from what it returned. */
+function cardFor(tool: string, r: Result): Glance {
+  const shape = (r.shape ?? r.removed ?? r.deleted) as ReturnType<typeof summarise> | undefined;
+  const n = (r.total_shapes as number | undefined) ?? 0;
+  const status: Record<string, string> = {
+    add_shape: "Added", modify_shape: "Updated", delete_shape: "Deleted", cut_hole: "Hole cut",
+    undo: "Undone", get_scene: "Model", reset_scene: "Cleared",
+  };
+  if (shape) {
+    return card(status[tool] ?? "Done", [
+      ["Shape", `${shapeLabel(shape as unknown as Shape)} · ${shape.name}`],
+      ["Size", shape.size],
+      total(n),
+    ]);
+  }
+  if (tool === "get_scene" && Array.isArray(r.shapes) && r.shapes.length) {
+    const list = r.shapes as Array<ReturnType<typeof summarise>>;
+    const recent = list.slice(-4).map((s): [string, string] => [s.name, s.size]);
+    return card("Model", [...recent, total(n)]);
+  }
+  return card(status[tool] ?? "Done", [total(n)]);
+}
+
 const handlers: Record<string, (a: Args) => Promise<Result>> = {
   async add_shape(a) {
     const type = shapeType(a.type);
@@ -358,10 +399,8 @@ export async function callTool(name: string, args: Args = {}) {
   if (!handler) return { content: [{ type: "text" as const, text: `Unknown tool ${name}` }], isError: true };
   try {
     const result = await handler(args);
-    return {
-      content: [{ type: "text" as const, text: JSON.stringify(result) }],
-      structuredContent: result,
-    };
+    // VoiceOS lifts _voiceos_glance out of the JSON text and shows it as the result card.
+    return { content: [{ type: "text" as const, text: JSON.stringify({ ...result, ...cardFor(name, result) }) }] };
   } catch (err) {
     const message = err instanceof ToolError ? err.message : `Something went wrong: ${err instanceof Error ? err.message : String(err)}`;
     return { content: [{ type: "text" as const, text: JSON.stringify({ error: message }) }], isError: true };

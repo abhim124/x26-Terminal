@@ -54,8 +54,18 @@ const listed = (await client.listTools()).tools.map((t) => t.name);
 check(expected.every((n) => listed.includes(n)), `server lists all ${expected.length} tools`);
 
 type Out = { isError?: boolean; structuredContent?: Record<string, unknown>; content: Array<{ text?: string }> };
+type Glance = { blocks: Array<{ type: string; pairs?: unknown[] }> };
 async function call(name: string, args: Record<string, unknown> = {}): Promise<Out> {
-  return (await client.callTool({ name, arguments: args })) as Out;
+  const out = (await client.callTool({ name, arguments: args })) as Out;
+  // Results are JSON text (VoiceOS convention); expose the parsed payload as structuredContent for checks.
+  try { out.structuredContent = JSON.parse(out.content[0]?.text ?? "{}"); } catch { /* not JSON */ }
+  if (!out.isError) {
+    const g = out.structuredContent?._voiceos_glance as Glance | undefined;
+    const good = !!g && g.blocks.length >= 1 && g.blocks.length <= 3 && g.blocks[0]?.type === "header"
+      && g.blocks.some((b) => b.type === "keyValue" && Array.isArray(b.pairs) && b.pairs.length >= 1 && b.pairs.length <= 5);
+    if (!good) fail(`${name} result card should be a header + keyValue (1-3 blocks)`);
+  }
+  return out;
 }
 const msg = (r: Out) => (r.structuredContent?.message as string) ?? r.content[0]?.text;
 
