@@ -1,12 +1,12 @@
 import * as THREE from "three";
-import { Brush, Evaluator, ADDITION, SUBTRACTION } from "three-bvh-csg";
+import { Brush, Evaluator, SUBTRACTION } from "three-bvh-csg";
 import { STLExporter } from "three/examples/jsm/exporters/STLExporter.js";
 import { createShapeGeometry, degToRadEuler, type Shape as GeoShape } from "@/lib/geometry";
 import type { Scene, Shape } from "@/lib/scene-store";
 
 // Server-side: scene JSON → one solid → binary STL, for sending to Onshape.
 // Same geometry as the viewer (createShapeGeometry), holes applied with three-bvh-csg:
-// every `subtract` shape is cut from every `add` shape it overlaps (CLAUDE.md), then the solids are unioned.
+// every `subtract` shape is cut from every `add` shape it overlaps (CLAUDE.md); solids stay separate closed meshes.
 // Output is millimetres and Z-up (Onshape's convention); the scene is Y-up, so it's rotated +90° about X.
 
 function brushFor(shape: Shape): Brush {
@@ -41,16 +41,12 @@ export function sceneToStl(scene: Scene): Buffer {
     return result;
   });
 
-  let model = cut[0]!;
-  for (const next of cut.slice(1)) {
-    model = evaluator.evaluate(model, next, ADDITION);
-    model.updateMatrixWorld();
-  }
-
-  // Y-up → Z-up.
+  // Keep each solid as its own closed mesh instead of CSG-unioning them: the union leaves hundreds of
+  // open edges (T-junctions) that slicers like Bambu Studio flag, while overlapping closed meshes are
+  // merged cleanly by the slicer itself. Y-up → Z-up.
   const root = new THREE.Group();
   root.rotation.x = Math.PI / 2;
-  root.add(model);
+  for (const solid of cut) root.add(solid);
   root.updateMatrixWorld(true);
 
   const out = new STLExporter().parse(root, { binary: true }) as DataView;
