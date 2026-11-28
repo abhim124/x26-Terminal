@@ -95,10 +95,10 @@ function modelXml(tris: Tri[], name: string): string {
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n` +
-    `<metadata name="Application">Forge</metadata>\n` +
+    `<metadata name="Title">${safe}</metadata>\n` +
     `<resources><object id="1" type="model" name="${safe}"><mesh><vertices>${verts.join("")}</vertices>` +
     `<triangles>${faces.join("")}</triangles></mesh></object></resources>\n` +
-    `<build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 ${BED_CENTRE.x} ${BED_CENTRE.y} 0"/></build>\n` +
+    `<build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 ${BED_CENTRE.x} ${BED_CENTRE.y} 0" printable="1"/></build>\n` +
     `</model>\n`
   );
 }
@@ -121,7 +121,16 @@ function crc32(data: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+// A real MS-DOS timestamp. All zeros (month 0, day 0) is invalid, and some zip readers reject it.
+function dosStamp(d = new Date()): { time: number; date: number } {
+  return {
+    time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1),
+    date: ((Math.max(d.getFullYear(), 1980) - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(),
+  };
+}
+
 function zip(files: Array<{ name: string; data: Buffer }>): Buffer {
+  const { time, date } = dosStamp();
   const local: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
@@ -133,7 +142,8 @@ function zip(files: Array<{ name: string; data: Buffer }>): Buffer {
     head.writeUInt16LE(20, 4); // version needed
     head.writeUInt16LE(0, 6); // flags
     head.writeUInt16LE(0, 8); // stored
-    head.writeUInt32LE(0, 10); // time/date
+    head.writeUInt16LE(time, 10);
+    head.writeUInt16LE(date, 12);
     head.writeUInt32LE(crc, 14);
     head.writeUInt32LE(f.data.length, 18);
     head.writeUInt32LE(f.data.length, 22);
@@ -147,7 +157,8 @@ function zip(files: Array<{ name: string; data: Buffer }>): Buffer {
     dir.writeUInt16LE(20, 6);
     dir.writeUInt16LE(0, 8);
     dir.writeUInt16LE(0, 10);
-    dir.writeUInt32LE(0, 12);
+    dir.writeUInt16LE(time, 12);
+    dir.writeUInt16LE(date, 14);
     dir.writeUInt32LE(crc, 16);
     dir.writeUInt32LE(f.data.length, 20);
     dir.writeUInt32LE(f.data.length, 24);

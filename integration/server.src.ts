@@ -238,7 +238,7 @@ function cardFor(tool: string, r: Result): Glance {
   if (typeof r.slicer === "string") {
     return card(r.opened ? `In ${r.slicer}` : "Couldn't open", [
       ["Slicer", r.opened ? `${r.slicer} opened with the model` : `${r.slicer} didn't open`],
-      ["Next", r.opened ? "Slice, then Print" : "Double-click the saved 3MF"],
+      ["Next", r.opened ? "Slice, then Print" : "Double-click the saved file"],
       ["File", String(r.file ?? "").replace(/^.*[\\/](Forge[\\/])/, "~/$1")],
       total(r.total_shapes as number ?? 0),
     ]);
@@ -507,7 +507,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
   },
 
   async print_model(a) {
-    // Download the model as a 3MF onto THIS machine (the demo Mac) and open it in the slicer, the same
+    // Download the model as an STL onto THIS machine (the demo Mac) and open it in the slicer, the same
     // as double-clicking the file. Slicing and pressing Print happen in the slicer: there's no sliced
     // job to send to the printer until the slicer makes one.
     const which = (str(a.slicer)?.toLowerCase() ?? "bambu").includes("orca") ? "orca" : "bambu";
@@ -517,21 +517,30 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     const solids = scene.shapes.filter((s) => s.op === "add");
     if (!solids.length) throw new ToolError("The model is empty: build something before printing it.");
 
-    // 1. Download the print file (holes cut, millimetres, on the bed).
+    // 1. Download the print file (holes cut, millimetres, on the bed). The desktop slicers get an STL:
+    //    every slicer imports it as plain geometry, with none of the 3MF project handling that made
+    //    Bambu Studio report "no geometry". The 3MF stays for the browser link (Bambu only takes 3MF by URL).
     const fileUrl = `${API_URL}/api/print/forge-model.3mf`;
+    const stlUrl = `${API_URL}/api/print/forge-model.stl`;
     let bytes: Uint8Array;
     try {
-      const res = await fetch(fileUrl, { signal: AbortSignal.timeout(30000) });
-      if (!res.ok) throw new Error(String(res.status));
+      const res = await fetch(stlUrl, { signal: AbortSignal.timeout(30000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       bytes = new Uint8Array(await res.arrayBuffer());
-    } catch {
-      throw new ToolError("Forge couldn't build the print file. Try again in a moment.");
+    } catch (err) {
+      throw new ToolError(`Forge couldn't build the print file (${err instanceof Error ? err.message : String(err)}). Try again in a moment.`);
+    }
+    // Check it really is a binary STL with triangles before handing it to the slicer.
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const triangles = bytes.length >= 84 ? view.getUint32(80, true) : 0;
+    if (!triangles || bytes.length !== 84 + 50 * triangles) {
+      throw new ToolError("The print file came back empty or damaged, so it wasn't opened. Try again in a moment.");
     }
     // ~/Forge, not ~/Downloads: macOS asks permission before a background app writes to Downloads.
     const dir = join(homedir(), "Forge");
     const base = (solids[0]!.name || "forge-model").replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "forge-model";
     const stamp = new Date().toISOString().slice(11, 19).replace(/:/g, "");
-    const file = join(dir, `${base}-${stamp}.3mf`);
+    const file = join(dir, `${base}-${stamp}.stl`);
     try {
       mkdirSync(dir, { recursive: true });
       writeFileSync(file, bytes);
@@ -553,7 +562,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
       for (const app of apps) {
         if (ok("open", ["-a", app, file])) { how = `opened in ${app}`; break; }
       }
-      if (!how && ok("open", [file])) how = "opened with the default app for 3MF files";
+      if (!how && ok("open", [file])) how = "opened with the default app for STL files";
       if (!how) {
         const link = which === "orca"
           ? `orcaslicer://open?file=${encodeURIComponent(fileUrl)}`
@@ -561,10 +570,10 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
         if (ok("open", [link])) how = "opened through the slicer's web link";
       }
     } else if (process.platform === "win32") {
-      // `start` opens the file with whatever app handles .3mf (Bambu Studio sets itself as that app).
-      if (ok("cmd", ["/c", "start", "", file])) how = "opened with the default app for 3MF files";
+      // `start` opens the file with whatever app handles .stl (Bambu Studio offers to be that app).
+      if (ok("cmd", ["/c", "start", "", file])) how = "opened with the default app for STL files";
     } else if (ok("xdg-open", [file])) {
-      how = "opened with the default app for 3MF files";
+      how = "opened with the default app for STL files";
     }
 
     const opened = !!how;
