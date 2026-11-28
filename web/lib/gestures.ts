@@ -49,7 +49,7 @@ export const MATCH_MAX_DIST = 0.35;
 export const NEW_HAND_FRAMES = 3;
 
 // Two-hand pan: ignore midpoint movement under this per frame (frame widths).
-export const PAN_DEAD_ZONE = 0.0015;
+export const PAN_DEAD_ZONE = 0.0025;
 
 /** Two-hand pan step from the midpoint between the hands, mirrored like rotate (dx > 0 = right). */
 export function panDelta(prev: Point, curr: Point, deadZone = PAN_DEAD_ZONE): { dx: number; dy: number } {
@@ -62,8 +62,8 @@ export function panDelta(prev: Point, curr: Point, deadZone = PAN_DEAD_ZONE): { 
 }
 
 // Rotation tuning.
-export const ROTATE_SWEEP_RADIANS = Math.PI; // full frame width of hand travel = half a turn
-export const ROTATE_DEAD_ZONE = 0.002; // per-frame movement (in frame widths) treated as jitter
+export const ROTATE_SWEEP_RADIANS = Math.PI * 1.5; // faster than the original 1x, without amplifying jitter
+export const ROTATE_DEAD_ZONE = 0.003; // per-frame movement (in frame widths) treated as jitter
 // Direction flips. Set to false to un-flip one axis if it feels backwards on stage.
 export const INVERT_X = true; // left/right
 export const INVERT_Y = true; // up/down
@@ -73,7 +73,7 @@ export const ZOOM_DEAD_ZONE = 0.004; // ignore per-frame size changes under 0.4%
 export const ZOOM_MAX_STEP = 1.15; // clamp: never more than 15% zoom in one frame
 
 // Smoothing window (frames).
-export const SMOOTH_FRAMES = 5;
+export const SMOOTH_FRAMES = 6;
 
 /**
  * Distance between two points. `aspect` = videoWidth / videoHeight.
@@ -307,9 +307,10 @@ export function zoomFactor(
 // Master switch. false = hands only move the camera, exactly like before.
 export const HAND_EDIT = true;
 
-// The hand only reaches the middle of the camera frame comfortably, so the middle
-// 70% of the frame maps to the whole viewport.
-export const CURSOR_MARGIN = 0.15;
+// Cursor sensitivity. The middle (1 - 2 x margin) of the camera frame maps to the whole
+// viewport: 0.28 -> the middle 44% of the frame covers the screen, so small hand moves
+// cross the whole view and your hand never has to leave the camera to reach an edge.
+export const CURSOR_MARGIN = 0.23; // middle 54% of the frame covers the screen
 
 // Resize limits per gesture (0.2x .. 5x of the size when you grabbed it).
 export const SCALE_MIN = 0.2;
@@ -360,8 +361,8 @@ export function scaledShape(shape: Shape, s: number): { dims: Shape["dims"]; pos
 // light smoothing when it moves fast (no lag on big moves). Standard for pointers.
 //   EURO_MIN_CUTOFF: lower = steadier when still (more lag)
 //   EURO_BETA:       higher = less lag on fast moves
-export const EURO_MIN_CUTOFF = 1.2;
-export const EURO_BETA = 10;
+export const EURO_MIN_CUTOFF = 0.6; // steadier when the hand is still or moving slowly
+export const EURO_BETA = 4; // still quick on fast moves
 
 export type EuroState = { x: number; dx: number; t: number } | null;
 
