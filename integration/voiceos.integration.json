@@ -779,7 +779,7 @@
     {
       "name": "print_model",
       "title": "3D print",
-      "description": "Send the 3D model to the 3D printer: opens it in Bambu Studio (Bambu Lab printers) or OrcaSlicer, holes cut and on the build plate, ready to slice and print. Use when the user says print it, 3D print, send it to the printer, export it to Bambu or Bambu Lab, open it in Bambu Studio or Orca, or that they're done prototyping and want to print. The user still presses Slice and Print in the slicer; say so.",
+      "description": "3D print the model: downloads it as a 3MF file to this computer and opens it in Bambu Studio (Bambu Lab printers) or OrcaSlicer, holes cut and on the build plate. ALWAYS use this tool whenever the user wants to print, 3D print, send it to the printer, export it to Bambu or Bambu Lab, or open it in Bambu Studio or Orca, including \"I'm done prototyping, I want to print it\". This is NOT the Onshape export. The user then presses Slice and Print in the slicer; say so.",
       "inputSchema": {
         "type": "object",
         "properties": {
