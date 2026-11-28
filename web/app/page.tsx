@@ -15,6 +15,7 @@ import FeatureList from "@/components/FeatureList";
 import HandControls from "@/components/HandControls";
 import AppBar from "@/components/workspace/AppBar";
 import NavBar from "@/components/workspace/NavBar";
+import ActionCaption from "@/components/workspace/ActionCaption";
 import Ribbon from "@/components/workspace/Ribbon";
 import Timeline from "@/components/workspace/Timeline";
 import { FONT, THEMES, type Theme } from "@/components/workspace/theme";
@@ -230,6 +231,8 @@ export default function Home() {
             </div>
           )}
 
+          <ActionCaption shapes={shapes} t={t} />
+
           {toast && (
             <div style={{ ...styles.toast, background: t.floating, borderColor: t.border }}>
               {toast.text}
@@ -267,7 +270,7 @@ const styles: Record<string, CSSProperties> = {
   },
   toast: {
     position: "absolute",
-    top: 16,
+    top: 72, // below the action caption
     left: "50%",
     transform: "translateX(-50%)",
     padding: "8px 14px",
