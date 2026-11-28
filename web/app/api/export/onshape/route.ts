@@ -1,5 +1,6 @@
 import { getScene, ValidationError, type Scene } from "@/lib/scene-store";
-import { exportSceneToOnshape, OnshapeConfigError, OnshapeError } from "@/lib/onshape";
+import { connection } from "next/server";
+import { diagnoseOnshape, exportSceneToOnshape, OnshapeConfigError, OnshapeError } from "@/lib/onshape";
 import { handle, json, preflight, readJson } from "../../_lib/http";
 
 // POST /api/export/onshape → { url, featureStatus, fallback, ... }
@@ -37,6 +38,12 @@ export async function POST(request: Request) {
       throw err;
     }
   });
+}
+
+// GET /api/export/onshape → setup check (never shows the keys): open it in a browser when export fails.
+export async function GET() {
+  await connection();
+  return handle(async () => json(await diagnoseOnshape()));
 }
 
 export const OPTIONS = preflight;

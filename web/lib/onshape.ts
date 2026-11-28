@@ -30,15 +30,22 @@ export type OnshapeExportResult = {
   steps: string[];
 };
 
-function config() {
-  const access = process.env.ONSHAPE_ACCESS_KEY;
-  const secret = process.env.ONSHAPE_SECRET_KEY;
+/** Env values often get pasted with spaces, line breaks or quotes around them; strip those. */
+function clean(v: string | undefined): string | undefined {
+  const s = v?.trim().replace(/^["']+|["']+$/g, "").trim();
+  return s ? s : undefined;
+}
+
+function config(swap = false) {
+  let access = clean(process.env.ONSHAPE_ACCESS_KEY);
+  let secret = clean(process.env.ONSHAPE_SECRET_KEY);
+  if (swap) [access, secret] = [secret, access];
   if (!access || !secret) {
     throw new OnshapeConfigError(
       "Onshape isn't set up: add ONSHAPE_ACCESS_KEY and ONSHAPE_SECRET_KEY to the server environment (Vercel → Settings → Environment Variables), then redeploy.",
     );
   }
-  const base = (process.env.ONSHAPE_BASE_URL ?? "https://cad.onshape.com").replace(/\/$/, "");
+  const base = (clean(process.env.ONSHAPE_BASE_URL) ?? "https://cad.onshape.com").replace(/\/$/, "");
   return { base, auth: "Basic " + Buffer.from(`${access}:${secret}`).toString("base64") };
 }
 
@@ -167,5 +174,50 @@ export async function exportSceneToOnshape(scene: Scene, title: string): Promise
     featureStatus,
     fallback: !ok,
     steps,
+  };
+}
+
+/**
+ * Safe diagnostics for GET /api/export/onshape: never returns key values, only their shape,
+ * and whether Onshape accepts them as given or swapped.
+ */
+export async function diagnoseOnshape() {
+  const rawA = process.env.ONSHAPE_ACCESS_KEY;
+  const rawS = process.env.ONSHAPE_SECRET_KEY;
+  const a = clean(rawA);
+  const s = clean(rawS);
+  const base = (clean(process.env.ONSHAPE_BASE_URL) ?? "https://cad.onshape.com").replace(/\/$/, "");
+  const probe = async (swap: boolean) => {
+    try {
+      const { auth } = config(swap);
+      const res = await fetch(`${base}/api/v10/documents?limit=1`, {
+        headers: { Authorization: auth, Accept: "application/json;charset=UTF-8; qs=0.09" },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        cache: "no-store",
+      });
+      return res.status;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
+  const asGiven = a && s ? await probe(false) : "missing";
+  const swapped = a && s && asGiven !== 200 ? await probe(true) : null;
+  const tips: string[] = [];
+  if (!rawA || !rawS) tips.push("One or both keys are missing on the server. Add them in Vercel and redeploy.");
+  if ((rawA && rawA !== a) || (rawS && rawS !== s)) tips.push("A key had spaces, line breaks or quotes around it (now stripped automatically).");
+  if (a && s && a.length > s.length) tips.push("The access key is longer than the secret key; they may be swapped.");
+  if (asGiven === 200) tips.push("Onshape accepts the keys. Export should work.");
+  else if (swapped === 200) tips.push("The keys only work SWAPPED: exchange ONSHAPE_ACCESS_KEY and ONSHAPE_SECRET_KEY in Vercel, then redeploy.");
+  else if (asGiven === 401)
+    tips.push(
+      "Onshape rejects these keys. Re-copy both from the API keys page, check the key hasn't expired, and if your Onshape address is something.onshape.com (not cad.onshape.com), set ONSHAPE_BASE_URL to that address.",
+    );
+  else if (asGiven === 403) tips.push("Keys are valid but lack permission: tick read + write on the API key.");
+  return {
+    base,
+    accessKey: { present: !!a, length: a?.length ?? 0 },
+    secretKey: { present: !!s, length: s?.length ?? 0 },
+    onshapeStatus: { asGiven, swapped },
+    tips,
   };
 }
