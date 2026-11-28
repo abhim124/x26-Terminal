@@ -166,25 +166,6 @@
       }
     },
     {
-      "name": "export_to_onshape",
-      "tool": "export_model",
-      "description": "The user wants to send the Forge 3D model to Onshape. Do NOT match exporting files, documents or anything in other apps.",
-      "utterances": {
-        "en": [
-          "Export to Onshape",
-          "Send it to Onshape",
-          "Open it in Onshape",
-          "Export the model",
-          "Send the model to Onshape",
-          "Put it in Onshape",
-          "I'm done, send it to Onshape"
-        ]
-      },
-      "response": {
-        "en": "Sending it to Onshape."
-      }
-    },
-    {
       "name": "print_in_bambu",
       "tool": "print_model",
       "description": "The user wants to 3D print the Forge model: open it in Bambu Studio (Bambu Lab) to slice and print. Do NOT match printing documents, photos or pages.",
@@ -768,11 +749,21 @@
     },
     {
       "name": "export_model",
-      "title": "Export to Onshape",
-      "description": "Export the 3D model to Onshape. Use when the user says export, send it to Onshape, open it in Onshape, or that they're done prototyping and want it in Onshape. NOT for 3D printing: if the user mentions printing, a 3D printer, Bambu or a slicer, use print_model instead. Rebuilds every shape as real CAD solids with the holes cut, in a new Onshape document, and opens it in the browser.",
+      "title": "Export",
+      "description": "Export or send the finished model somewhere. destination \"onshape\" (default) rebuilds it as real CAD in a new Onshape document and opens it. destination \"bambu\" downloads it as a 3MF to this computer and opens it in Bambu Studio (Bambu Lab 3D printers) to slice and print; \"orca\" does the same in OrcaSlicer. Pick the destination from what the user says: Bambu, Bambu Lab, Bambu Studio, my printer, the 3D printer, print it, slice it → \"bambu\"; Orca → \"orca\"; Onshape or CAD → \"onshape\". Never tell the user exporting only works for Onshape.",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "destination": {
+            "type": "string",
+            "enum": [
+              "onshape",
+              "bambu",
+              "orca"
+            ],
+            "description": "Where the model goes: onshape (CAD), bambu (Bambu Studio / Bambu Lab printer) or orca (OrcaSlicer). Default onshape."
+          }
+        },
         "required": []
       }
     },
@@ -785,7 +776,10 @@
         "properties": {
           "slicer": {
             "type": "string",
-            "enum": ["bambu", "orca"],
+            "enum": [
+              "bambu",
+              "orca"
+            ],
             "description": "bambu (Bambu Studio, the default) or orca (OrcaSlicer)."
           }
         },

@@ -235,7 +235,7 @@ function cardFor(tool: string, r: Result): Glance {
     add_shape: "Added", modify_shape: "Updated", delete_shape: "Deleted", cut_hole: "Hole cut",
     undo: "Undone", get_scene: "Model", reset_scene: "Cleared", export_model: "In Onshape", print_model: "To printer",
   };
-  if (tool === "print_model" && typeof r.slicer === "string") {
+  if (typeof r.slicer === "string") {
     return card(r.opened ? `In ${r.slicer}` : "Couldn't open", [
       ["Slicer", r.opened ? `${r.slicer} opened with the model` : `${r.slicer} didn't open`],
       ["Next", r.opened ? "Slice, then Print" : "Double-click the saved 3MF"],
@@ -580,7 +580,13 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     };
   },
 
-  async export_model() {
+  async export_model(a) {
+    // One "export" tool for every destination, so whatever the user says ("export it to Bambu",
+    // "send it to my printer", "open it in Onshape") lands in the right place.
+    const dest = (str(a.destination) ?? "onshape").toLowerCase();
+    if (/bambu|print|slic|3mf|stl/.test(dest)) return handlers.print_model!({ slicer: "bambu" });
+    if (/orca/.test(dest)) return handlers.print_model!({ slicer: "orca" });
+
     const r = await api<{ url: string; fallback?: boolean; featureStatus?: string; shapes?: number }>(
       "POST",
       "/api/export/onshape",
