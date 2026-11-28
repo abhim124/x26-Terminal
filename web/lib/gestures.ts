@@ -48,6 +48,19 @@ export const MATCH_MAX_DIST = 0.35;
 // A brand-new hand must be seen this many frames before it may pinch (blocks ghost hands).
 export const NEW_HAND_FRAMES = 3;
 
+// Two-hand pan: ignore midpoint movement under this per frame (frame widths).
+export const PAN_DEAD_ZONE = 0.0015;
+
+/** Two-hand pan step from the midpoint between the hands, mirrored like rotate (dx > 0 = right). */
+export function panDelta(prev: Point, curr: Point, deadZone = PAN_DEAD_ZONE): { dx: number; dy: number } {
+  const dx = -(curr.x - prev.x);
+  const dy = curr.y - prev.y;
+  const mag = Math.hypot(dx, dy);
+  if (mag <= deadZone) return { dx: 0, dy: 0 };
+  const k = (mag - deadZone) / mag;
+  return { dx: dx * k, dy: dy * k };
+}
+
 // Rotation tuning.
 export const ROTATE_SWEEP_RADIANS = Math.PI; // full frame width of hand travel = half a turn
 export const ROTATE_DEAD_ZONE = 0.002; // per-frame movement (in frame widths) treated as jitter

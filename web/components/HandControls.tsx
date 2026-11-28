@@ -24,6 +24,7 @@ import {
   NEW_HAND_FRAMES,
   NO_PINCH,
   oneEuro,
+  panDelta,
   pinchPoint,
   pushWindow,
   ROTATE_START_DIST,
@@ -64,7 +65,7 @@ const STATUS_LABEL: Record<Status, string> = {
   "no-hand": "No hand",
   tracking: "Tracking",
   rotating: "Rotating",
-  zooming: "Zooming",
+  zooming: "Zoom / pan",
   stretching: "Stretching side",
   scaling: "Resizing shape · move up / down",
   selected: "Selected · pinch a dot or the shape",
@@ -130,6 +131,7 @@ export default function HandControls() {
     let zoomIds: string | null = null;
     let zoomTrails = new Map<number, Point[]>();
     let lastGap: number | null = null;
+    let lastMid: Point | null = null; // midpoint between the hands, for two-hand pan
     // Editing
     let grabId: number | null = null; // hand holding a grab (handle or shape)
     let grabKind: PickHit = null;
@@ -169,6 +171,7 @@ export default function HandControls() {
       zoomIds = null;
       zoomTrails = new Map();
       lastGap = null;
+      lastMid = null;
     };
 
     const release = () => {
@@ -446,10 +449,20 @@ export default function HandControls() {
             }
           }
           lastGap = gap;
+          // PAN: both hands moving together slides the view.
+          const mid = { x: (smoothed[0].x + smoothed[1].x) / 2, y: (smoothed[0].y + smoothed[1].y) / 2 };
+          if (lastMid) {
+            const { dx, dy } = panDelta(lastMid, mid);
+            if (dx !== 0 || dy !== 0) {
+              window.dispatchEvent(new CustomEvent("hand-pan", { detail: { dx, dy } }));
+            }
+          }
+          lastMid = mid;
         } else {
           // One hand briefly lost: hold still, and restart cleanly when it's back.
           zoomTrails = new Map();
           lastGap = null;
+          lastMid = null;
         }
         gesture = "zoom";
       } else {

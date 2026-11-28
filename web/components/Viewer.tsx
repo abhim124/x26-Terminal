@@ -215,10 +215,54 @@ function shapeKey(shape: Shape): string {
 
 // ---------- Camera: hand events + UI commands ----------
 
-function CameraRig({ controlsRef }: { controlsRef: RefObject<ControlsImpl | null> }) {
+// How far a two-hand pan moves the view: 1 = moving your hands across the whole camera
+// frame slides the view by one screen width.
+const PAN_GAIN = 1.5;
+const FOCUS_MS = 350; // glide time when the orbit pivot moves to a newly selected shape
+
+function CameraRig({
+  controlsRef,
+  focusId = null,
+  shapes = [],
+}: {
+  controlsRef: RefObject<ControlsImpl | null>;
+  focusId?: string | null;
+  shapes?: Shape[];
+}) {
   const camera = useThree((s) => s.camera);
   const scene = useThree((s) => s.scene);
   const invalidate = useThree((s) => s.invalidate);
+
+  const shapesRef = useRef(shapes);
+  useEffect(() => {
+    shapesRef.current = shapes;
+  }, [shapes]);
+
+  // Orbit around the selected shape: glide the pivot (and camera with it) to its centre,
+  // so rotating spins around that shape instead of the world origin.
+  useEffect(() => {
+    if (!focusId) return;
+    const controls = controlsRef.current;
+    const shape = shapesRef.current.find((s) => s.id === focusId);
+    if (!controls || !shape) return;
+    const from = controls.target.clone();
+    const to = new THREE.Vector3(...toVec3(shape.position));
+    if (from.distanceTo(to) < 0.5) return;
+    const start = performance.now();
+    let raf = 0;
+    const step = () => {
+      const t = Math.min(1, (performance.now() - start) / FOCUS_MS);
+      const k = 1 - Math.pow(1 - t, 3); // ease out
+      const next = from.clone().lerp(to, k);
+      camera.position.add(next.clone().sub(controls.target));
+      controls.target.copy(next);
+      controls.update();
+      invalidate();
+      if (t < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [focusId, camera, controlsRef, invalidate]);
 
   useEffect(() => {
     const offset = new THREE.Vector3();
@@ -291,12 +335,39 @@ function CameraRig({ controlsRef }: { controlsRef: RefObject<ControlsImpl | null
       if (action === "fit") fit();
     };
 
+    // Two-hand pan: slide camera + pivot along the screen's right/up directions.
+    // dx > 0 = hands moved right, dy > 0 = hands moved down (fractions of the camera frame).
+    const onPan = (e: Event) => {
+      const detail = (e as CustomEvent<{ dx?: unknown; dy?: unknown }>).detail;
+      const dx = Number(detail?.dx ?? 0);
+      const dy = Number(detail?.dy ?? 0);
+      const controls = controlsRef.current;
+      if (!controls || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      const persp = camera as THREE.PerspectiveCamera;
+      const dist = camera.position.distanceTo(controls.target);
+      const viewH = 2 * dist * Math.tan(THREE.MathUtils.degToRad(persp.fov ?? 45) / 2);
+      const viewW = viewH * (persp.aspect ?? 1);
+      camera.updateMatrixWorld();
+      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+      const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+      // Grab-the-world feel: hands right -> scene slides right (camera moves left).
+      const move = right
+        .multiplyScalar(-dx * viewW * PAN_GAIN)
+        .add(up.multiplyScalar(dy * viewH * PAN_GAIN));
+      camera.position.add(move);
+      controls.target.add(move);
+      controls.update();
+      invalidate();
+    };
+
     window.addEventListener("hand-rotate", onRotate);
     window.addEventListener("hand-zoom", onZoom);
+    window.addEventListener("hand-pan", onPan);
     window.addEventListener(VIEWER_COMMAND, onCommand);
     return () => {
       window.removeEventListener("hand-rotate", onRotate);
       window.removeEventListener("hand-zoom", onZoom);
+      window.removeEventListener("hand-pan", onPan);
       window.removeEventListener(VIEWER_COMMAND, onCommand);
     };
   }, [camera, scene, controlsRef, invalidate]);
@@ -845,7 +916,7 @@ export default function Viewer({
           minDistance={MIN_RADIUS}
           maxDistance={MAX_RADIUS}
         />
-        <CameraRig controlsRef={controlsRef} />
+        <CameraRig controlsRef={controlsRef} focusId={selectedId} shapes={shapes} />
         {/* No resize handles in Onshape view: it shows Onshape's mesh, not Forge's shapes. */}
         {!mirrorStl && <HandleEditor
           shapes={shapes}
