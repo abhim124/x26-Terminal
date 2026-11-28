@@ -29,6 +29,10 @@ export const PINCH_RELEASE = 0.45;
 export const ROTATE_SWEEP_RADIANS = Math.PI; // full frame width of hand travel = half a turn
 export const ROTATE_DEAD_ZONE = 0.002; // per-frame movement (in frame widths) treated as jitter
 
+// Zoom tuning.
+export const ZOOM_DEAD_ZONE = 0.004; // ignore per-frame size changes under 0.4%
+export const ZOOM_MAX_STEP = 1.15; // clamp: never more than 15% zoom in one frame
+
 // Smoothing window (frames).
 export const SMOOTH_FRAMES = 5;
 
@@ -122,4 +126,24 @@ export function rotateDelta(
   if (mag <= deadZone) return { dx: 0, dy: 0 };
   const k = (mag - deadZone) / mag;
   return { dx: mx * k * sweep, dy: my * k * sweep };
+}
+
+/**
+ * Two-hand zoom. factor = current gap between the two pinch points / last frame's gap.
+ *   hands moving apart  -> factor > 1 -> zoom in   (like spreading fingers on a phone)
+ *   hands moving closer -> factor < 1 -> zoom out
+ * Dead zone: changes under ZOOM_DEAD_ZONE return exactly 1 (no change), so the
+ * model doesn't breathe in and out while you hold still.
+ * Clamp: one bad frame (MediaPipe briefly misplacing a hand) can't slam the camera.
+ */
+export function zoomFactor(
+  prevGap: number,
+  currGap: number,
+  deadZone = ZOOM_DEAD_ZONE,
+  maxStep = ZOOM_MAX_STEP,
+): number {
+  if (prevGap <= 0 || currGap <= 0) return 1;
+  const f = currGap / prevGap;
+  if (Math.abs(f - 1) <= deadZone) return 1;
+  return Math.min(maxStep, Math.max(1 / maxStep, f));
 }

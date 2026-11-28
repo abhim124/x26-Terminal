@@ -4,15 +4,17 @@
 // it only dispatches the browser events defined in CLAUDE.md
 // (hand-rotate, hand-state; hand-zoom comes in the next step).
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { HandLandmarker } from "@mediapipe/tasks-vision";
 import {
   averagePoints,
+  distance,
   isPinching,
   pinchPoint,
   pushWindow,
   rotateDelta,
   SMOOTH_FRAMES,
+  zoomFactor,
   type Hand,
   type Point,
 } from "@/lib/gestures";
@@ -26,7 +28,7 @@ const MODEL_URL =
 const PREVIEW_WIDTH = 240;
 
 type Gesture = "none" | "rotate" | "zoom";
-type Status = "loading" | "error" | "no-hand" | "tracking" | "rotating";
+type Status = "loading" | "error" | "off" | "no-hand" | "tracking" | "rotating" | "zooming";
 
 const STATUS_LABEL: Record<Status, string> = {
   loading: "Starting camera…",
@@ -34,6 +36,8 @@ const STATUS_LABEL: Record<Status, string> = {
   "no-hand": "No hand",
   tracking: "Tracking",
   rotating: "Rotating",
+  zooming: "Zooming",
+  off: "Hands off",
 };
 
 export default function HandControls() {
@@ -41,6 +45,26 @@ export default function HandControls() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
+  // On/off switch. The ref is what the frame loop reads (it runs outside React);
+  // the state is only there so the button re-renders.
+  const [enabled, setEnabled] = useState(true);
+  const enabledRef = useRef(true);
+
+  const toggle = useCallback(() => {
+    enabledRef.current = !enabledRef.current;
+    setEnabled(enabledRef.current);
+  }, []);
+
+  // Press H to toggle (for the stage). Ignored while typing in a text box.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (e.key === "h" || e.key === "H") toggle();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggle]);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,6 +78,8 @@ export default function HandControls() {
     let trail: Point[] = []; // last N pinch points, for smoothing
     let lastSmoothed: Point | null = null; // previous smoothed point, for the delta
     let rotateHandKey: string | null = null; // which hand is driving rotation
+    let zoomTrails = new Map<string, Point[]>(); // smoothing trail per hand while zooming
+    let lastGap: number | null = null; // previous distance between the two pinch points
     let lastVideoTime = -1;
     let lastStatus: Status = "loading";
     let lastState = { tracking: false, gesture: "none" as Gesture };
@@ -75,6 +101,11 @@ export default function HandControls() {
       trail = [];
       lastSmoothed = null;
       rotateHandKey = null;
+    };
+
+    const resetZoom = () => {
+      zoomTrails = new Map();
+      lastGap = null;
     };
 
     function draw(hands: Hand[], pinchFlags: boolean[]) {
@@ -114,6 +145,20 @@ export default function HandControls() {
       rafId = requestAnimationFrame(frame);
       const video = videoRef.current;
       if (!video || !landmarker || video.readyState < 2) return;
+
+      if (!enabledRef.current) {
+        // Switched off: forget every gesture, clear the drawing, tell the viewer.
+        if (lastStatus !== "off") {
+          resetRotate();
+          resetZoom();
+          pinching = new Map();
+          const c = canvasRef.current;
+          c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+          sendState(false, "none");
+          updateStatus("off");
+        }
+        return;
+      }
       // Only run the model when the camera has produced a new frame.
       if (video.currentTime === lastVideoTime) return;
       lastVideoTime = video.currentTime;
@@ -147,6 +192,9 @@ export default function HandControls() {
       const pinchingIdx = pinchFlags.flatMap((p, i) => (p ? [i] : []));
       let gesture: Gesture = "none";
 
+      if (pinchingIdx.length !== 2) resetZoom();
+      if (pinchingIdx.length !== 1) resetRotate();
+
       if (pinchingIdx.length === 1) {
         // ROTATE: exactly one hand pinching.
         const i = pinchingIdx[0];
@@ -163,14 +211,36 @@ export default function HandControls() {
         }
         lastSmoothed = smoothed;
         gesture = "rotate";
-      } else {
-        // No pinch, or two pinches (zoom comes next step): stop rotating.
-        resetRotate();
+      } else if (pinchingIdx.length === 2) {
+        // ZOOM: both hands pinching. Smooth each pinch point separately,
+        // then compare the gap between them to last frame's gap.
+        const smoothed = pinchingIdx.map((i) => {
+          const t = pushWindow(zoomTrails.get(keys[i]) ?? [], pinchPoint(hands[i]), SMOOTH_FRAMES);
+          zoomTrails.set(keys[i], t);
+          return averagePoints(t);
+        });
+        const gap = distance(smoothed[0], smoothed[1], aspect);
+        if (lastGap !== null) {
+          const factor = zoomFactor(lastGap, gap);
+          if (factor !== 1) {
+            window.dispatchEvent(new CustomEvent("hand-zoom", { detail: { factor } }));
+          }
+        }
+        lastGap = gap;
+        gesture = "zoom";
       }
 
       const tracking = hands.length > 0;
       sendState(tracking, gesture);
-      updateStatus(gesture === "rotate" ? "rotating" : tracking ? "tracking" : "no-hand");
+      updateStatus(
+        gesture === "rotate"
+          ? "rotating"
+          : gesture === "zoom"
+            ? "zooming"
+            : tracking
+              ? "tracking"
+              : "no-hand",
+      );
     }
 
     async function start() {
@@ -262,11 +332,37 @@ export default function HandControls() {
           fontSize: 12,
           color: "#fff",
           background:
-            status === "rotating" ? "#16a34a" : status === "tracking" ? "#2563eb" : "#374151",
+            status === "rotating" || status === "zooming"
+              ? "#16a34a"
+              : status === "tracking"
+                ? "#2563eb"
+                : "#374151",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
         }}
       >
-        {STATUS_LABEL[status]}
-        {error ? `: ${error}` : ""}
+        <span>
+          {STATUS_LABEL[status]}
+          {error ? `: ${error}` : ""}
+        </span>
+        <button
+          onClick={toggle}
+          title="Turn hand tracking on/off (H)"
+          style={{
+            font: "inherit",
+            fontSize: 11,
+            padding: "2px 8px",
+            borderRadius: 4,
+            border: "1px solid rgba(255,255,255,0.5)",
+            background: enabled ? "transparent" : "#dc2626",
+            color: "#fff",
+            cursor: "pointer",
+          }}
+        >
+          {enabled ? "Hands: ON" : "Hands: OFF"}
+        </button>
       </div>
     </div>
   );
