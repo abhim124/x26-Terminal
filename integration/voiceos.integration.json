@@ -189,7 +189,7 @@
     {
       "name": "add_shape",
       "title": "Add a shape",
-      "description": "Add a 3D shape to the model. Use when the user says add, create, make or put a box, cylinder, sphere, cone or pyramid. All sizes are millimetres. For a box “A by B by C”, A is width (X), B is height (Y, up) and C is depth (Z). A pyramid has a rectangular base: width (X) by depth (Z) and height (Y) to its tip, e.g. “a pyramid with a 60 by 40 base, 50 tall” → width 60, depth 40, height 50. For a cylinder or cone (round base) give radius and height (half of any diameter the user says). For a sphere give radius. Give the shape a short name if the user calls it something (“the base plate”). Leave the position out to sit it on the grid at the centre. To put it on another shape (“an upright on the back of the base plate”), set on_top_of to that shape and optionally align / offset_x / offset_z; Forge works out the height. If the result has needs_confirmation, read its message to the user and call confirm_action only after they say yes; if they want changes, call add_shape again with the new values.",
+      "description": "Add a 3D shape to the model. Use when the user says add, create, make or put a box, cylinder, sphere, cone or pyramid. All sizes are millimetres. For a box “A by B by C”, A is width (X), B is height (Y, up) and C is depth (Z). A pyramid has a rectangular base: width (X) by depth (Z) and height (Y) to its tip, e.g. “a pyramid with a 60 by 40 base, 50 tall” → width 60, depth 40, height 50. For a cylinder or cone (round base) give radius and height (half of any diameter the user says). For a sphere give radius. Name the shape after the noun the user uses: “called the base plate” → name “base plate”; “put an upright …” → name “upright”, so later commands can find it. Leave the position out to sit it on the grid at the centre. To put it on another shape (“put an upright 100 by 60 by 8 on the back of the base plate” → on_top_of “base plate”, align back), set on_top_of to that shape and optionally align / offset_x / offset_z; Forge works out the height. If the result has needs_confirmation, read its message to the user and call confirm_action only after they say yes; if they want changes, call add_shape again with the new values.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -488,7 +488,7 @@
     {
       "name": "modify_shape",
       "title": "Change a shape",
-      "description": "Change a shape's size, position, rotation or colour. Use when the user says make it taller, move, rotate, resize, rename or recolour. Identify the shape by its id or name from get_scene (“the base plate”, “the cylinder”); omit `shape` for the most recently added one (“it”). Sizes are absolute millimetres: for “make it 20 taller”, read the current size with get_scene and pass the new total. Use move_x/move_y/move_z for relative moves (“move it left 20” → move_x -20) and pos_x/pos_y/pos_z for absolute positions. Rotations are degrees. To move a shape onto another one, set on_top_of (and optionally align, offset_x, offset_z).",
+      "description": "Change a shape's size, position, rotation or colour. Use when the user says make it taller, wider, move, rotate, resize, rename or recolour. Identify the shape by id or name (“the upright”, “the base plate”); omit `shape` for the most recently added one (“it”). For relative size changes use add_width / add_height / add_depth / add_radius (“make the upright 10 taller” → shape “upright”, add_height 10); for absolute sizes (“make it 70 tall”) use width / height / depth / radius. Use move_x/move_y/move_z for relative moves (“move it left 20” → move_x -20) and pos_x/pos_y/pos_z for absolute positions. Rotations are degrees. Growing the height keeps the bottom where it is. To move a shape onto another one, set on_top_of (and optionally align, offset_x, offset_z).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -578,6 +578,22 @@
           "offset_z": {
             "type": "number",
             "description": "Shift along Z in mm from where on_top_of/align puts it (towards the viewer is +)."
+          },
+          "add_width": {
+            "type": "number",
+            "description": "Change the width BY this many mm (“20 wider” → 20, “10 narrower” → -10)."
+          },
+          "add_height": {
+            "type": "number",
+            "description": "Change the height BY this many mm (“make it 10 taller” → 10, “5 shorter” → -5)."
+          },
+          "add_depth": {
+            "type": "number",
+            "description": "Change the depth BY this many mm."
+          },
+          "add_radius": {
+            "type": "number",
+            "description": "Change the radius BY this many mm."
           }
         },
         "required": []
@@ -601,7 +617,7 @@
     {
       "name": "cut_hole",
       "title": "Cut a hole",
-      "description": "Cut a hole through the model. Use when the user says cut, drill or make a hole. Give the radius (half of any diameter the user says). To drill one part (“two holes in the base plate, 35 mm either side of centre”), set through to that part and use offset_x / offset_z from its centre, one call per hole. Without `through` the hole is vertical (along Y) through the whole model; set axis to x or z for a sideways hole, and depth for a blind hole.",
+      "description": "Cut a hole. Use when the user says cut, drill or make a hole. Give the radius (half of any diameter: a 22 mm hole → radius 11). To drill one part (“a hole through the upright”), set through to that part; the hole is centred on it. Pick the axis from the words: front to back → z, left to right → x, top to bottom / into a flat plate → y. For a pair of holes “35 either side of centre”, make ONE call with offset_x 35 and mirror_x true. Without `through` the hole goes through the whole model.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -628,7 +644,7 @@
               "y",
               "z"
             ],
-            "description": "Direction the hole runs. Default y (vertical)."
+            "description": "Direction the hole runs: “front to back” or “through the face of a wall” = z; “left to right” or “side to side” = x; “top to bottom”, “down through” or a hole in a flat plate = y (default)."
           },
           "depth": {
             "type": "number",
@@ -649,6 +665,14 @@
           "offset_z": {
             "type": "number",
             "description": "Shift the hole along Z in mm from the part's centre (or from the model's centre without `through`)."
+          },
+          "mirror_x": {
+            "type": "boolean",
+            "description": "Also cut the twin hole on the other side in X: “two holes 35 either side of centre” → offset_x 35, mirror_x true (ONE call makes both)."
+          },
+          "mirror_z": {
+            "type": "boolean",
+            "description": "Also cut the twin hole on the other side in Z (front/back)."
           }
         },
         "required": [

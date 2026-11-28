@@ -64,6 +64,12 @@ function num(v: unknown, field: string): number | undefined {
   return n;
 }
 
+/** "the base plate" → "Base plate": names are stored without a leading article, first letter capitalised. */
+function cleanName(v: unknown): string | undefined {
+  const t = str(v)?.replace(/^(the|a|an)\s+/i, "").trim();
+  return t ? t[0]!.toUpperCase() + t.slice(1) : undefined;
+}
+
 function str(v: unknown): string | undefined {
   if (typeof v !== "string") return undefined;
   const s = v.trim();
@@ -306,10 +312,27 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     const target = resolveShape(scene, a.shape);
     const patch: Record<string, unknown> = {};
 
-    const name = str(a.name);
+    const name = cleanName(a.name);
     if (name) patch.name = name;
-    if ([a.width, a.height, a.depth, a.radius].some((v) => v !== undefined && v !== "")) {
-      patch.dims = buildDims(target.type, a, target.dims);
+    // Relative size changes ("10 taller", "20 narrower") become absolute sizes here, so the Agent never does the maths.
+    const sized: Args = { ...a };
+    const d = target.dims;
+    const boxy = target.type === "box" || target.type === "pyramid";
+    const rel: Array<[string, string, number | undefined]> = [
+      ["add_width", "width", boxy ? d.x : undefined],
+      ["add_height", "height", shapeHeightOf(target.type, d)],
+      ["add_depth", "depth", boxy ? d.z : undefined],
+      ["add_radius", "radius", d.radius],
+    ];
+    for (const [key, field, current] of rel) {
+      const delta = num(a[key], key);
+      if (delta === undefined) continue;
+      if (current === undefined) throw new ToolError(`A ${target.type} has no ${field} to change.`);
+      if (target.type === "sphere" && key === "add_height") { sized.radius = d.radius! + delta / 2; continue; }
+      sized[field] = current + delta;
+    }
+    if ([sized.width, sized.height, sized.depth, sized.radius].some((v) => v !== undefined && v !== "")) {
+      patch.dims = buildDims(target.type, sized, target.dims);
     }
 
     const pos: Vec3 = [...target.position];
@@ -411,20 +434,41 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
 
     // Cylinders run along Y; rotate to run along X or Z.
     const rotation: Vec3 = axisName === "x" ? [0, 0, 90] : axisName === "z" ? [90, 0, 0] : [0, 0, 0];
-    const holes = scene.shapes.filter((s) => s.op === "subtract").length;
-    const shape = await api<Shape>("POST", "/api/shapes", {
-      name: str(a.name) ?? `Hole ${holes + 1}`,
-      type: "cylinder",
-      dims: { radius, height: round(length) },
-      position: pos.map(round),
-      rotation,
-      color: "#ef4444",
-      op: "subtract",
-    });
+    // "Two holes, 35 either side of centre": mirror_x / mirror_z add the twin at the opposite offset.
+    const positions: Vec3[] = [pos];
+    const ox = num(a.offset_x, "offset_x") ?? 0, oz = num(a.offset_z, "offset_z") ?? 0;
+    if (a.mirror_x === true || a.mirror_x === "true") {
+      if (!ox) throw new ToolError("To mirror holes left and right, give offset_x (how far from the centre).");
+      positions.push([pos[0] - 2 * ox, pos[1], pos[2]]);
+    }
+    if (a.mirror_z === true || a.mirror_z === "true") {
+      if (!oz) throw new ToolError("To mirror holes front and back, give offset_z (how far from the centre).");
+      positions.push(...positions.map((p): Vec3 => [p[0], p[1], p[2] - 2 * oz]));
+    }
+
+    let holes = scene.shapes.filter((s) => s.op === "subtract").length;
+    const base = cleanName(a.name);
+    const made: Shape[] = [];
+    for (const [k, p] of positions.entries()) {
+      made.push(await api<Shape>("POST", "/api/shapes", {
+        name: base ? (positions.length > 1 ? `${base} ${k + 1}` : base) : `Hole ${++holes}`,
+        type: "cylinder",
+        dims: { radius, height: round(length) },
+        position: p.map(round),
+        rotation,
+        color: "#ef4444",
+        op: "subtract",
+      }));
+    }
+    const shape = made[0]!;
+    const where = made.map((m) => `(${m.position.map(round).join(", ")})`).join(" and ");
     return {
-      message: `Cut ${shape.name}${through}: ${round(radius * 2)} mm diameter, ${round(length)} mm deep along ${axisName.toUpperCase()}, centred at (${shape.position.map(round).join(", ")}) mm.`,
+      message: made.length === 1
+        ? `Cut ${shape.name}${through}: ${round(radius * 2)} mm diameter, ${round(length)} mm deep along ${axisName.toUpperCase()}, centred at ${where} mm.`
+        : `Cut ${made.length} holes${through}, ${round(radius * 2)} mm diameter, ${round(length)} mm deep along ${axisName.toUpperCase()}, centred at ${where} mm.`,
       shape: summarise(shape),
-      total_shapes: scene.shapes.length + 1,
+      holes: made.map(summarise),
+      total_shapes: scene.shapes.length + made.length,
     };
   },
 
@@ -511,7 +555,7 @@ function parsePart(a: Args): { partName: string; pieces: Args[] } {
     const piece = { ...(p as Args) };
     const isHole = piece.kind === "hole" || piece.type === "hole";
     piece.kind = isHole ? "hole" : "solid";
-    piece.name = str(piece.name) ?? `${partName} ${isHole ? "hole" : "piece"} ${i + 1}`;
+    piece.name = cleanName(piece.name) ?? `${partName} ${isHole ? "hole" : "piece"} ${i + 1}`;
     const key = String(piece.name).toLowerCase();
     if (names.has(key)) throw new ToolError(`Two pieces are called "${piece.name}"; give each piece its own name.`);
     names.add(key);
@@ -587,7 +631,7 @@ async function buildAddBody(a: Args): Promise<{ body: Record<string, unknown> & 
   const type = shapeType(a.type);
   const dims = buildDims(type, a);
   const body: Record<string, unknown> & { type: ShapeType; dims: Dims } = { type, dims };
-  const name = str(a.name);
+  const name = cleanName(a.name);
   if (name) body.name = name;
   const color = str(a.color);
   if (color) body.color = color;

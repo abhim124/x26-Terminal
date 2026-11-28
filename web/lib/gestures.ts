@@ -48,6 +48,19 @@ export const MATCH_MAX_DIST = 0.35;
 // A brand-new hand must be seen this many frames before it may pinch (blocks ghost hands).
 export const NEW_HAND_FRAMES = 3;
 
+// Two-hand pan: ignore midpoint movement under this per frame (frame widths).
+export const PAN_DEAD_ZONE = 0.0015;
+
+/** Two-hand pan step from the midpoint between the hands, mirrored like rotate (dx > 0 = right). */
+export function panDelta(prev: Point, curr: Point, deadZone = PAN_DEAD_ZONE): { dx: number; dy: number } {
+  const dx = -(curr.x - prev.x);
+  const dy = curr.y - prev.y;
+  const mag = Math.hypot(dx, dy);
+  if (mag <= deadZone) return { dx: 0, dy: 0 };
+  const k = (mag - deadZone) / mag;
+  return { dx: dx * k, dy: dy * k };
+}
+
 // Rotation tuning.
 export const ROTATE_SWEEP_RADIANS = Math.PI; // full frame width of hand travel = half a turn
 export const ROTATE_DEAD_ZONE = 0.002; // per-frame movement (in frame widths) treated as jitter
@@ -202,6 +215,21 @@ export function matchHands(prev: Point[], curr: Point[], maxDist = MATCH_MAX_DIS
 }
 
 /** The point we track while pinching: midway between thumb tip and index tip. */
+/**
+ * Where the hand is AIMING: the index-finger knuckle. Unlike the fingertips it doesn't
+ * move when you close a pinch, so the cursor stays on target as you pinch, and closing
+ * your fingers doesn't nudge the camera.
+ */
+export function aimPoint(hand: Hand): Point {
+  if (GRAB_MODE === "fist") return { x: hand[LM.MIDDLE_MCP].x, y: hand[LM.MIDDLE_MCP].y };
+  const k = hand[5]; // index knuckle (MCP)
+  return { x: k.x, y: k.y };
+}
+
+// Camera rotation only starts once the pinched hand has moved this far (frame widths)
+// from where the pinch began. Like a mouse: a press that doesn't move isn't a drag.
+export const ROTATE_START_DIST = 0.025;
+
 export function pinchPoint(hand: Hand): Point {
   if (GRAB_MODE === "fist") return { x: hand[LM.MIDDLE_MCP].x, y: hand[LM.MIDDLE_MCP].y };
   const a = hand[LM.THUMB_TIP];
@@ -332,8 +360,8 @@ export function scaledShape(shape: Shape, s: number): { dims: Shape["dims"]; pos
 // light smoothing when it moves fast (no lag on big moves). Standard for pointers.
 //   EURO_MIN_CUTOFF: lower = steadier when still (more lag)
 //   EURO_BETA:       higher = less lag on fast moves
-export const EURO_MIN_CUTOFF = 1.5;
-export const EURO_BETA = 6;
+export const EURO_MIN_CUTOFF = 1.2;
+export const EURO_BETA = 10;
 
 export type EuroState = { x: number; dx: number; t: number } | null;
 
