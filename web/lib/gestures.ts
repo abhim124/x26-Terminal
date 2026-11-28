@@ -62,7 +62,7 @@ export function panDelta(prev: Point, curr: Point, deadZone = PAN_DEAD_ZONE): { 
 }
 
 // Rotation tuning.
-export const ROTATE_SWEEP_RADIANS = Math.PI; // full frame width of hand travel = half a turn
+export const ROTATE_SWEEP_RADIANS = Math.PI * 1.8; // half the frame width of hand travel = ~a half turn
 export const ROTATE_DEAD_ZONE = 0.002; // per-frame movement (in frame widths) treated as jitter
 // Direction flips. Set to false to un-flip one axis if it feels backwards on stage.
 export const INVERT_X = true; // left/right
@@ -307,9 +307,10 @@ export function zoomFactor(
 // Master switch. false = hands only move the camera, exactly like before.
 export const HAND_EDIT = true;
 
-// The hand only reaches the middle of the camera frame comfortably, so the middle
-// 70% of the frame maps to the whole viewport.
-export const CURSOR_MARGIN = 0.15;
+// Cursor sensitivity. The middle (1 - 2 x margin) of the camera frame maps to the whole
+// viewport: 0.28 -> the middle 44% of the frame covers the screen, so small hand moves
+// cross the whole view and your hand never has to leave the camera to reach an edge.
+export const CURSOR_MARGIN = 0.28;
 
 // Resize limits per gesture (0.2x .. 5x of the size when you grabbed it).
 export const SCALE_MIN = 0.2;

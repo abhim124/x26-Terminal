@@ -217,7 +217,7 @@ function shapeKey(shape: Shape): string {
 
 // How far a two-hand pan moves the view: 1 = moving your hands across the whole camera
 // frame slides the view by one screen width.
-const PAN_GAIN = 1.5;
+const PAN_GAIN = 2.5;
 const FOCUS_MS = 350; // glide time when the orbit pivot moves to a newly selected shape
 
 function CameraRig({
@@ -385,7 +385,7 @@ type HandleKey = "x+" | "x-" | "z+" | "z-" | "top" | "radius";
 type HandleSpec = { key: HandleKey; local: THREE.Vector3; axis: THREE.Vector3 };
 
 const HANDLE_PICK_RADIUS = 0.04; // fraction of viewport width: how close the hand must be
-const BODY_SCALE_PX = 220; // px of vertical hand movement for e (~2.7x) scale
+const BODY_SCALE_PX = 110; // px of vertical cursor movement for e (~2.7x) scale
 
 function dimsOf(shape: Shape): Record<string, number> {
   return { ...(shape.dims as Record<string, number>) };
