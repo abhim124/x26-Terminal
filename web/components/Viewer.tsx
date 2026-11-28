@@ -12,6 +12,8 @@ import {
   OrbitControls,
 } from "@react-three/drei";
 import * as THREE from "three";
+import { REFRESH_EVENT } from "@/components/workspace/useSceneSync";
+import { scaledPosition } from "@/lib/gestures";
 import {
   boundingRadius,
   createShapeGeometry,
@@ -112,12 +114,13 @@ function ShapeMesh({
   const glow = selected ? 0.14 : hovered ? 0.07 : 0;
 
   return (
-    <group position={toVec3(shape.position)}>
+    <group position={toVec3(shape.position)} name={`forge-shape-${shape.id}`}>
       <mesh
+        name={`forge-mesh-${shape.id}`}
         geometry={geometry}
         rotation={degToRadEuler(shape.rotation)}
         renderOrder={isSubtract ? 1 : 0}
-        userData={{ forgeShape: true }}
+        userData={{ forgeShape: true, shapeId: shape.id }}
         onPointerOver={(e) => {
           e.stopPropagation();
           setHovered(true);
@@ -280,6 +283,431 @@ function CameraRig({ controlsRef }: { controlsRef: RefObject<ControlsImpl | null
   return null;
 }
 
+// ---------- Resize handles (hands + mouse) ----------
+// The selected shape shows handles. Grab one (pinch with a hand, or drag with the mouse)
+// to stretch that side; the opposite side stays put. Pinch the body of a shape and move
+// up/down to resize the whole thing. Release saves via PATCH /api/shapes/:id.
+// Hand events come from HandControls.tsx: hand-cursor, hand-pick, hand-drag, hand-release.
+
+type HandleKey = "x+" | "x-" | "z+" | "z-" | "top" | "radius";
+type HandleSpec = { key: HandleKey; local: THREE.Vector3; axis: THREE.Vector3 };
+
+const HANDLE_PICK_RADIUS = 0.04; // fraction of viewport width: how close the hand must be
+const BODY_SCALE_PX = 220; // px of vertical hand movement for e (~2.7x) scale
+
+function dimsOf(shape: Shape): Record<string, number> {
+  return { ...(shape.dims as Record<string, number>) };
+}
+
+function handlesFor(shape: Shape): HandleSpec[] {
+  const d = dimsOf(shape);
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  switch (shape.type) {
+    case "box":
+      return [
+        { key: "x+", local: v(d.x / 2, 0, 0), axis: v(1, 0, 0) },
+        { key: "x-", local: v(-d.x / 2, 0, 0), axis: v(-1, 0, 0) },
+        { key: "z+", local: v(0, 0, d.z / 2), axis: v(0, 0, 1) },
+        { key: "z-", local: v(0, 0, -d.z / 2), axis: v(0, 0, -1) },
+        { key: "top", local: v(0, d.y / 2, 0), axis: v(0, 1, 0) },
+      ];
+    case "cylinder":
+    case "cone":
+      return [
+        { key: "radius", local: v(d.radius, -d.height / 2 + Math.min(d.height * 0.15, 10), 0), axis: v(1, 0, 0) },
+        { key: "top", local: v(0, d.height / 2, 0), axis: v(0, 1, 0) },
+      ];
+    case "sphere":
+    default:
+      return [{ key: "radius", local: v(0, d.radius ?? 10, 0), axis: v(0, 1, 0) }];
+  }
+}
+
+/** Apply a stretch of `delta` mm on one handle. Returns new dims + centre. */
+function stretch(shape: Shape, h: HandleSpec, delta: number, rot: THREE.Euler) {
+  const d = dimsOf(shape);
+  const centre = new THREE.Vector3(...toVec3(shape.position));
+  const axisW = h.axis.clone().applyEuler(rot);
+  const grow = (k: string, min: number) => {
+    const before = d[k];
+    d[k] = Math.max(min, before + delta);
+    return d[k] - before; // actual change after the minimum
+  };
+  if (shape.type === "box") {
+    const k = h.key === "top" ? "y" : h.key[0];
+    centre.addScaledVector(axisW, grow(k, 2) / 2); // opposite face stays put
+  } else if (shape.type === "sphere") {
+    const g = grow("radius", 1);
+    centre.y += g; // bottom stays on the floor
+  } else if (h.key === "radius") {
+    grow("radius", 1); // centre stays
+  } else {
+    centre.addScaledVector(axisW, grow("height", 2) / 2); // bottom stays
+  }
+  return { dims: d, position: [centre.x, centre.y, centre.z] as Vec3 };
+}
+
+/** Whole-shape resize by factor s, bottom stays where it was. */
+function scaleWhole(shape: Shape, s: number) {
+  const d = dimsOf(shape);
+  for (const k of Object.keys(d)) d[k] = Math.max(1, d[k] * s);
+  return { dims: d, position: scaledPosition(shape, s) };
+}
+
+function dimsText(shape: Shape, d: Record<string, number>): string {
+  const r = (n: number) => Math.round(n);
+  if (shape.type === "box") return `${r(d.x)} × ${r(d.y)} × ${r(d.z)} mm`;
+  if (shape.type === "sphere") return `Ø${r(d.radius * 2)} mm`;
+  return `Ø${r(d.radius * 2)} × ${r(d.height)} mm`;
+}
+
+type Drag = {
+  shape: Shape; // as it was when grabbed
+  handle: HandleSpec | null; // null = whole-shape resize
+  rot: THREE.Euler;
+  start: { x: number; y: number }; // cursor, px in the canvas
+  dirPx: THREE.Vector2; // screen px per mm along the handle axis
+  live: { dims: Record<string, number>; position: Vec3 };
+};
+
+function HandleEditor({
+  shapes,
+  selectedId,
+  onSelect,
+  controlsRef,
+  look,
+  readoutRef,
+}: {
+  shapes: Shape[];
+  selectedId: string | null;
+  onSelect?: (id: string | null) => void;
+  controlsRef: RefObject<ControlsImpl | null>;
+  look: Look;
+  readoutRef: RefObject<HTMLDivElement | null>;
+}) {
+  const camera = useThree((s) => s.camera);
+  const scene = useThree((s) => s.scene);
+  const size = useThree((s) => s.size);
+  const gl = useThree((s) => s.gl);
+  const invalidate = useThree((s) => s.invalidate);
+
+  const selected = shapes.find((sh) => sh.id === selectedId) ?? null;
+  const [hoverKey, setHoverKey] = useState<HandleKey | null>(null);
+  const [live, setLive] = useState<{ id: string; shape: Shape } | null>(null);
+  const drag = useRef<Drag | null>(null);
+
+  // Shape the handles are drawn for: the live preview while dragging, else the saved one.
+  const shown = live && selected && live.id === selected.id ? live.shape : selected;
+  const rot = useMemo(
+    () => new THREE.Euler(...(shown ? degToRadEuler(shown.rotation) : [0, 0, 0])),
+    [shown],
+  );
+  const handles = shown ? handlesFor(shown) : [];
+  const handleSize = shown ? clamp(boundingRadius(shown) * 0.08, 3, 10) : 4;
+
+  // Latest values for the event handlers (they're registered once).
+  const latest = useRef({ shapes, selected, handles, rot, size, onSelect });
+  useEffect(() => {
+    latest.current = { shapes, selected, handles, rot, size, onSelect };
+  });
+
+  useEffect(() => {
+    const ray = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const tmp = new THREE.Vector3();
+
+    const toPx = (p: THREE.Vector3) => {
+      tmp.copy(p).project(camera);
+      const { size } = latest.current;
+      return new THREE.Vector2((tmp.x * 0.5 + 0.5) * size.width, (-tmp.y * 0.5 + 0.5) * size.height);
+    };
+    const worldOf = (shape: Shape, h: HandleSpec, r: THREE.Euler) =>
+      h.local.clone().applyEuler(r).add(new THREE.Vector3(...toVec3(shape.position)));
+
+    const nearestHandle = (px: THREE.Vector2) => {
+      const { selected, handles, rot, size } = latest.current;
+      if (!selected) return null;
+      let best: HandleSpec | null = null;
+      let bestD = HANDLE_PICK_RADIUS * size.width;
+      for (const h of handles) {
+        const d = toPx(worldOf(selected, h, rot)).distanceTo(px);
+        if (d < bestD) {
+          bestD = d;
+          best = h;
+        }
+      }
+      return best;
+    };
+
+    const preview = (dr: Drag) => {
+      const { shape, live } = dr;
+      const before = dimsOf(shape);
+      const mesh = scene.getObjectByName(`forge-mesh-${shape.id}`);
+      const group = scene.getObjectByName(`forge-shape-${shape.id}`);
+      if (mesh) {
+        if (shape.type === "box") mesh.scale.set(live.dims.x / before.x, live.dims.y / before.y, live.dims.z / before.z);
+        else if (shape.type === "sphere") mesh.scale.setScalar(live.dims.radius / before.radius);
+        else {
+          const r = live.dims.radius / before.radius;
+          mesh.scale.set(r, live.dims.height / before.height, r);
+        }
+      }
+      group?.position.set(...live.position);
+      if (readoutRef.current) readoutRef.current.textContent = dimsText(shape, live.dims);
+      setLive({ id: shape.id, shape: { ...shape, dims: live.dims as Shape["dims"], position: live.position } });
+      invalidate();
+    };
+
+    const resetPreview = (shape: Shape) => {
+      scene.getObjectByName(`forge-mesh-${shape.id}`)?.scale.set(1, 1, 1);
+      scene.getObjectByName(`forge-shape-${shape.id}`)?.position.set(...toVec3(shape.position));
+      invalidate();
+    };
+
+    const begin = (px: THREE.Vector2, shape: Shape, handle: HandleSpec | null) => {
+      const r = new THREE.Euler(...degToRadEuler(shape.rotation));
+      let dirPx = new THREE.Vector2(0, -1);
+      if (handle) {
+        const p0 = worldOf(shape, handle, r);
+        const p1 = p0.clone().addScaledVector(handle.axis.clone().applyEuler(r), 10);
+        dirPx = toPx(p1).sub(toPx(p0)).divideScalar(10);
+        // Axis pointing straight at the camera: fall back to vertical movement.
+        if (dirPx.length() < 0.3) dirPx.set(0, -0.5);
+      }
+      drag.current = {
+        shape,
+        handle,
+        rot: r,
+        start: { x: px.x, y: px.y },
+        dirPx,
+        live: { dims: dimsOf(shape), position: toVec3(shape.position) },
+      };
+      if (readoutRef.current) {
+        readoutRef.current.textContent = dimsText(shape, dimsOf(shape));
+        readoutRef.current.style.display = "block";
+      }
+    };
+
+    const move = (px: THREE.Vector2) => {
+      const dr = drag.current;
+      if (!dr) return;
+      const dx = px.x - dr.start.x;
+      const dy = px.y - dr.start.y;
+      if (dr.handle) {
+        const mm = (dx * dr.dirPx.x + dy * dr.dirPx.y) / dr.dirPx.lengthSq();
+        dr.live = stretch(dr.shape, dr.handle, mm, dr.rot);
+      } else {
+        dr.live = scaleWhole(dr.shape, clamp(Math.exp(-dy / BODY_SCALE_PX), 0.2, 5));
+      }
+      preview(dr);
+    };
+
+    const end = async () => {
+      const dr = drag.current;
+      drag.current = null;
+      if (readoutRef.current) readoutRef.current.style.display = "none";
+      if (!dr) return;
+      const before = dimsOf(dr.shape);
+      const dims: Record<string, number> = {};
+      let changed = false;
+      for (const k of Object.keys(dr.live.dims)) {
+        dims[k] = Math.max(1, Math.round(dr.live.dims[k]));
+        if (dims[k] !== Math.round(before[k])) changed = true;
+      }
+      if (!changed) {
+        resetPreview(dr.shape);
+        setLive(null);
+        return;
+      }
+      const position = dr.live.position.map((n) => Math.round(n * 10) / 10) as Vec3;
+      try {
+        const res = await fetch(`/api/shapes/${encodeURIComponent(dr.shape.id)}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ dims, position }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        window.dispatchEvent(new Event(REFRESH_EVENT)); // new dims remount the mesh at scale 1
+      } catch {
+        resetPreview(dr.shape); // save failed (or demo mode): back to the real size
+      }
+      setLive(null);
+    };
+
+    // ----- Hands -----
+    const fracToPx = (x: number, y: number) =>
+      new THREE.Vector2(x * latest.current.size.width, y * latest.current.size.height);
+
+    const onCursor = (e: Event) => {
+      const d = (e as CustomEvent<{ visible: boolean; x?: number; y?: number }>).detail;
+      if (drag.current || !d?.visible) {
+        if (!d?.visible) setHoverKey(null);
+        return;
+      }
+      const h = nearestHandle(fracToPx(d.x ?? 0, d.y ?? 0));
+      setHoverKey(h?.key ?? null);
+    };
+
+    const onPick = (e: Event) => {
+      const d = (e as CustomEvent<{ x: number; y: number; hit: "handle" | "body" | null }>).detail;
+      if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return;
+      const px = fracToPx(d.x, d.y);
+      const { selected, onSelect } = latest.current;
+      // 1. A handle of the selected shape (forgiving radius).
+      const h = nearestHandle(px);
+      if (selected && h) {
+        begin(px, selected, h);
+        d.hit = "handle";
+        return;
+      }
+      // 2. A shape under the cursor: select it and resize the whole thing.
+      ndc.set(d.x * 2 - 1, -(d.y * 2 - 1));
+      camera.updateMatrixWorld();
+      ray.setFromCamera(ndc, camera);
+      const meshes: THREE.Object3D[] = [];
+      scene.traverse((o) => {
+        if (o.userData?.forgeShape) meshes.push(o);
+      });
+      const hit = ray.intersectObjects(meshes, false)[0];
+      const id = (hit?.object.userData.shapeId as string | undefined) ?? null;
+      const shape = id ? latest.current.shapes.find((sh) => sh.id === id) : undefined;
+      if (shape) {
+        onSelect?.(shape.id);
+        begin(px, shape, null);
+        d.hit = "body";
+      }
+    };
+
+    const onDrag = (e: Event) => {
+      const d = (e as CustomEvent<{ x: number; y: number }>).detail;
+      if (d) move(fracToPx(d.x, d.y));
+    };
+    const onRelease = () => void end();
+
+    // ----- Mouse on handles -----
+    const rectPx = (ev: PointerEvent) => {
+      const r = gl.domElement.getBoundingClientRect();
+      return new THREE.Vector2(ev.clientX - r.left, ev.clientY - r.top);
+    };
+    const onPointerDown = (ev: PointerEvent) => {
+      const { selected } = latest.current;
+      const h = selected ? nearestHandle(rectPx(ev)) : null;
+      if (!selected || !h) return;
+      ev.stopPropagation();
+      if (controlsRef.current) controlsRef.current.enabled = false;
+      begin(rectPx(ev), selected, h);
+    };
+    const onPointerMove = (ev: PointerEvent) => {
+      if (drag.current) move(rectPx(ev));
+    };
+    const onPointerUp = () => {
+      if (!drag.current) return;
+      if (controlsRef.current) controlsRef.current.enabled = true;
+      void end();
+    };
+
+    const el = gl.domElement;
+    el.addEventListener("pointerdown", onPointerDown, { capture: true });
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("hand-cursor", onCursor);
+    window.addEventListener("hand-pick", onPick);
+    window.addEventListener("hand-drag", onDrag);
+    window.addEventListener("hand-release", onRelease);
+    return () => {
+      el.removeEventListener("pointerdown", onPointerDown, { capture: true });
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("hand-cursor", onCursor);
+      window.removeEventListener("hand-pick", onPick);
+      window.removeEventListener("hand-drag", onDrag);
+      window.removeEventListener("hand-release", onRelease);
+    };
+  }, [camera, scene, gl, invalidate, controlsRef, readoutRef]);
+
+  if (!shown) return null;
+  return (
+    <group>
+      {handles.map((h) => {
+        const p = h.local.clone().applyEuler(rot).add(new THREE.Vector3(...toVec3(shown.position)));
+        const hot = hoverKey === h.key;
+        return (
+          <mesh key={h.key} position={p} renderOrder={10} scale={hot ? 1.6 : 1}>
+            <sphereGeometry args={[handleSize, 20, 14]} />
+            <meshBasicMaterial color={hot ? "#ffffff" : look.accent} depthTest={false} transparent opacity={0.95} />
+            <mesh scale={1.35} renderOrder={9}>
+              <sphereGeometry args={[handleSize, 20, 14]} />
+              <meshBasicMaterial color={look.accent} depthTest={false} transparent opacity={hot ? 0.5 : 0.25} />
+            </mesh>
+          </mesh>
+        );
+      })}
+    </group>
+  );
+}
+
+// On-screen hand cursor + live size readout (DOM overlay).
+function HandCursor({ look, readoutRef }: { look: Look; readoutRef: RefObject<HTMLDivElement | null> }) {
+  const el = useRef<HTMLDivElement>(null);
+  const ring = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onCursor = (e: Event) => {
+      const d = (e as CustomEvent<{ visible: boolean; x?: number; y?: number; pinching?: boolean; grabbing?: boolean }>).detail;
+      const node = el.current;
+      const r = ring.current;
+      if (!node || !r || !d) return;
+      if (!d.visible) {
+        node.style.display = "none";
+        return;
+      }
+      node.style.display = "block";
+      node.style.transform = `translate(${(d.x ?? 0) * 100}cqw, ${(d.y ?? 0) * 100}cqh)`;
+      const active = d.pinching || d.grabbing;
+      r.style.width = r.style.height = active ? "16px" : "30px";
+      r.style.background = d.grabbing ? look.accent : active ? "rgba(6,150,215,0.5)" : "rgba(255,255,255,0.25)";
+    };
+    window.addEventListener("hand-cursor", onCursor);
+    return () => window.removeEventListener("hand-cursor", onCursor);
+  }, [look]);
+  return (
+    <div style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 5, containerType: "size" }}>
+      <div ref={el} style={{ position: "absolute", left: 0, top: 0, display: "none" }}>
+        <div
+          ref={ring}
+          style={{
+            position: "absolute",
+            width: 30,
+            height: 30,
+            borderRadius: "50%",
+            border: `3px solid ${look.accent}`,
+            transform: "translate(-50%, -50%)",
+            transition: "width 90ms, height 90ms, background 90ms",
+            boxShadow: "0 0 0 2px rgba(255,255,255,0.85), 0 2px 8px rgba(0,0,0,0.25)",
+          }}
+        />
+        <div
+          ref={readoutRef}
+          style={{
+            position: "absolute",
+            left: 22,
+            top: 14,
+            display: "none",
+            whiteSpace: "nowrap",
+            fontSize: 13,
+            fontWeight: 700,
+            padding: "3px 8px",
+            borderRadius: 4,
+            background: look.accent,
+            color: "#fff",
+            boxShadow: "0 1px 4px rgba(0,0,0,0.25)",
+            fontFamily: "var(--font-geist-sans), system-ui, sans-serif",
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
 // ---------- Viewer ----------
 
 export default function Viewer({
@@ -293,6 +721,7 @@ export default function Viewer({
   const downAt = useRef<{ x: number; y: number } | null>(null);
   const look = LOOKS[theme];
   const labelEls = useRef<Map<string, HTMLDivElement>>(new Map());
+  const readoutRef = useRef<HTMLDivElement>(null);
 
   const labels: LabelSpec[] = [];
   for (const id of new Set([newestId, selectedId])) {
@@ -377,6 +806,14 @@ export default function Viewer({
           maxDistance={MAX_RADIUS}
         />
         <CameraRig controlsRef={controlsRef} />
+        <HandleEditor
+          shapes={shapes}
+          selectedId={selectedId}
+          onSelect={onSelect}
+          controlsRef={controlsRef}
+          look={look}
+          readoutRef={readoutRef}
+        />
         <LabelTracker labels={labels} elsRef={labelEls} />
 
         {/* ViewCube, top-right like Fusion 360. Click a face to snap to that view. */}
@@ -391,6 +828,8 @@ export default function Viewer({
           />
         </GizmoHelper>
       </Canvas>
+
+      <HandCursor look={look} readoutRef={readoutRef} />
 
       {labels.map((l) => (
         <div

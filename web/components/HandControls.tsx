@@ -1,25 +1,34 @@
 "use client";
 
-// Webcam preview + MediaPipe hand tracking. Never touches scene data:
-// it only dispatches the browser events defined in CLAUDE.md
-// (hand-rotate, hand-zoom, hand-state).
+// Webcam preview + MediaPipe hand tracking.
+// Camera (CLAUDE.md contract): hand-rotate, hand-zoom, hand-state.
+// Editing (Viewer.tsx listens):
+//   hand-cursor  { visible, x, y, pinching, grabbing }  smoothed cursor, 0..1 of the viewport
+//   hand-pick    { x, y, hit }   at the start of a pinch. The viewer writes hit back
+//                                ("handle" | "body" | null) synchronously and starts a drag.
+//   hand-drag    { x, y }        every frame while a grab is held
+//   hand-release {}              when that pinch ends. The viewer saves the new size via the API.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HandLandmarker } from "@mediapipe/tasks-vision";
 import {
   averagePoints,
+  cursorFromPoint,
   distance,
+  grabRatio,
+  HAND_EDIT,
   HAND_LOST_FRAMES,
   matchHands,
   NEW_HAND_FRAMES,
   NO_PINCH,
+  oneEuro,
   pinchPoint,
-  grabRatio,
   pushWindow,
   rotateDelta,
   SMOOTH_FRAMES,
   updatePinch,
   zoomFactor,
+  type EuroState,
   type Hand,
   type PinchState,
   type Point,
@@ -34,7 +43,16 @@ const MODEL_URL =
 const PREVIEW_WIDTH = 240;
 
 type Gesture = "none" | "rotate" | "zoom";
-type Status = "loading" | "error" | "off" | "no-hand" | "tracking" | "rotating" | "zooming";
+type Status =
+  | "loading"
+  | "error"
+  | "off"
+  | "no-hand"
+  | "tracking"
+  | "rotating"
+  | "zooming"
+  | "stretching"
+  | "scaling";
 
 const STATUS_LABEL: Record<Status, string> = {
   loading: "Starting camera…",
@@ -43,6 +61,8 @@ const STATUS_LABEL: Record<Status, string> = {
   tracking: "Tracking",
   rotating: "Rotating",
   zooming: "Zooming",
+  stretching: "Stretching",
+  scaling: "Resizing · move up / down",
   off: "Hands off",
 };
 
@@ -55,6 +75,8 @@ type Track = {
   age: number; // frames seen in total
   point: Point | null; // pinch point this frame, null while missing
 };
+
+type PickHit = "handle" | "body" | null;
 
 export default function HandControls() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -101,6 +123,14 @@ export default function HandControls() {
     let zoomIds: string | null = null;
     let zoomTrails = new Map<number, Point[]>();
     let lastGap: number | null = null;
+    // Editing
+    let grabId: number | null = null; // hand holding a grab (handle or shape)
+    let grabKind: PickHit = null;
+    let cursorId: number | null = null; // hand the cursor is following
+    let euroX: EuroState = null;
+    let euroY: EuroState = null;
+    let cursor: Point | null = null; // smoothed cursor, 0..1 of the viewport
+    let cursorVisible = false;
 
     let lastVideoTime = -1;
     let lastStatus: Status = "loading";
@@ -130,6 +160,52 @@ export default function HandControls() {
       zoomIds = null;
       zoomTrails = new Map();
       lastGap = null;
+    };
+
+    const release = () => {
+      if (grabId === null) return;
+      grabId = null;
+      grabKind = null;
+      window.dispatchEvent(new CustomEvent("hand-release", { detail: {} }));
+    };
+
+    // Smoothed cursor for the hand `t` (resets the filter when the cursor switches hands).
+    const updateCursor = (t: Track | null, pinching: boolean) => {
+      if (!HAND_EDIT) return;
+      if (!t || !t.point) {
+        cursor = null;
+        cursorId = null;
+        euroX = euroY = null;
+        if (cursorVisible) {
+          cursorVisible = false;
+          window.dispatchEvent(new CustomEvent("hand-cursor", { detail: { visible: false } }));
+        }
+        return;
+      }
+      if (cursorId !== t.id) {
+        cursorId = t.id;
+        euroX = euroY = null;
+      }
+      const raw = cursorFromPoint(t.point);
+      const now = performance.now() / 1000;
+      const fx = oneEuro(euroX, raw.x, now);
+      const fy = oneEuro(euroY, raw.y, now);
+      euroX = fx.state;
+      euroY = fy.state;
+      cursor = { x: fx.value, y: fy.value };
+      cursorVisible = true;
+      window.dispatchEvent(
+        new CustomEvent("hand-cursor", {
+          detail: { visible: true, x: cursor.x, y: cursor.y, pinching, grabbing: grabId !== null },
+        }),
+      );
+    };
+
+    // Ask the viewer what's under the cursor. It answers synchronously in detail.hit.
+    const pick = (c: Point): PickHit => {
+      const detail: { x: number; y: number; hit: PickHit } = { x: c.x, y: c.y, hit: null };
+      window.dispatchEvent(new CustomEvent("hand-pick", { detail }));
+      return detail.hit;
     };
 
     function draw(hands: Hand[], pinchFlags: boolean[], ratios: number[]) {
@@ -162,7 +238,7 @@ export default function HandControls() {
           ctx.arc(p.x * w, p.y * h, 8, 0, Math.PI * 2);
           ctx.stroke();
         }
-        // Live pinch number next to the wrist, for tuning. The canvas is mirrored
+        // Live grab number next to the wrist, for tuning. The canvas is mirrored
         // with CSS, so flip the text back to make it readable.
         const wr = hand[0];
         ctx.save();
@@ -187,6 +263,8 @@ export default function HandControls() {
         if (lastStatus !== "off") {
           resetRotate();
           resetZoom();
+          release();
+          updateCursor(null, false);
           tracks = [];
           const c = canvasRef.current;
           c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
@@ -239,7 +317,7 @@ export default function HandControls() {
           t = { id: nextId++, wrist: wrists[i], pinch: NO_PINCH, missing: 0, age: 0, point: null };
           tracks.push(t);
         }
-        // 2. Pinch ratio, with hysteresis + release delay (see updatePinch).
+        // 2. Grab reading (pinch or fist), with hysteresis + release delay (see updatePinch).
         const ratio = grabRatio(hand, aspect);
         ratios.push(ratio);
         t.age += 1;
@@ -264,33 +342,66 @@ export default function HandControls() {
       // 3. Decide the gesture from hands that are pinching (including ones briefly lost).
       const pinching = tracks.filter((t) => t.pinch.pinching);
       let gesture: Gesture = "none";
+      let editStatus: Status | null = null;
 
-      if (pinching.length === 1) {
-        // ROTATE: exactly one hand pinching.
-        resetZoom();
-        const t = pinching[0];
-        if (rotateId !== t.id) resetRotate(); // new pinch or a different hand: no jump
-        rotateId = t.id;
-        if (t.point && rotateGap) {
-          // Hand is back after a short loss: carry on from where it is now, no jump.
-          trail = [];
-          lastSmoothed = null;
-          rotateGap = false;
+      // Cursor follows the grabbing hand, else the pinching hand, else the first visible hand.
+      const grabTrack = grabId !== null ? (tracks.find((t) => t.id === grabId) ?? null) : null;
+      const lead =
+        (grabTrack?.point ? grabTrack : null) ??
+        pinching.find((t) => t.point) ??
+        tracks.find((t) => t.point) ??
+        null;
+      updateCursor(lead, pinching.length > 0);
+
+      if (grabId !== null) {
+        // HOLDING A GRAB: the grabbing hand drags; nothing else moves the camera.
+        if (!grabTrack || !grabTrack.pinch.pinching) {
+          release(); // pinch opened (or the hand is gone for good): viewer saves the size
+          resetRotate();
+          resetZoom();
+        } else {
+          if (grabTrack.point && cursor) {
+            window.dispatchEvent(new CustomEvent("hand-drag", { detail: { x: cursor.x, y: cursor.y } }));
+          }
+          editStatus = grabKind === "handle" ? "stretching" : "scaling";
         }
-        if (!t.point) rotateGap = true;
-        if (t.point) {
-          trail = pushWindow(trail, t.point, SMOOTH_FRAMES);
-          const smoothed = averagePoints(trail);
-          if (lastSmoothed) {
-            const { dx, dy } = rotateDelta(lastSmoothed, smoothed);
-            if (dx !== 0 || dy !== 0) {
-              window.dispatchEvent(new CustomEvent("hand-rotate", { detail: { dx, dy } }));
+      } else if (pinching.length === 1) {
+        const t = pinching[0];
+        if (rotateId !== t.id) {
+          resetRotate(); // new pinch or a different hand: no jump
+          rotateId = t.id;
+          // Pinch started: on a handle or shape -> grab it; on empty space -> rotate the camera.
+          if (HAND_EDIT && cursor && cursorId === t.id) {
+            const hit = pick(cursor);
+            if (hit) {
+              grabId = t.id;
+              grabKind = hit;
+              editStatus = hit === "handle" ? "stretching" : "scaling";
             }
           }
-          lastSmoothed = smoothed;
         }
-        // If the hand is briefly lost (t.point null) we just hold: no movement, no reset.
-        gesture = "rotate";
+        if (grabId === null) {
+          // ROTATE
+          if (t.point && rotateGap) {
+            // Hand is back after a short loss: carry on from where it is now, no jump.
+            trail = [];
+            lastSmoothed = null;
+            rotateGap = false;
+          }
+          if (!t.point) rotateGap = true;
+          if (t.point) {
+            trail = pushWindow(trail, t.point, SMOOTH_FRAMES);
+            const smoothed = averagePoints(trail);
+            if (lastSmoothed) {
+              const { dx, dy } = rotateDelta(lastSmoothed, smoothed);
+              if (dx !== 0 || dy !== 0) {
+                window.dispatchEvent(new CustomEvent("hand-rotate", { detail: { dx, dy } }));
+              }
+            }
+            lastSmoothed = smoothed;
+          }
+          gesture = "rotate";
+        }
       } else if (pinching.length === 2) {
         // ZOOM: both hands pinching. Smooth each pinch point separately,
         // then compare the gap between them to last frame's gap.
@@ -329,13 +440,14 @@ export default function HandControls() {
       const tracking = hands.length > 0 || pinching.length > 0;
       sendState(tracking, gesture);
       updateStatus(
-        gesture === "rotate"
-          ? "rotating"
-          : gesture === "zoom"
-            ? "zooming"
-            : tracking
-              ? "tracking"
-              : "no-hand",
+        editStatus ??
+          (gesture === "rotate"
+            ? "rotating"
+            : gesture === "zoom"
+              ? "zooming"
+              : tracking
+                ? "tracking"
+                : "no-hand"),
       );
     }
 
@@ -388,6 +500,8 @@ export default function HandControls() {
       cancelAnimationFrame(rafId);
       stream?.getTracks().forEach((t) => t.stop());
       landmarker?.close();
+      release();
+      window.dispatchEvent(new CustomEvent("hand-cursor", { detail: { visible: false } }));
       window.dispatchEvent(
         new CustomEvent("hand-state", { detail: { tracking: false, gesture: "none" } }),
       );
@@ -401,6 +515,8 @@ export default function HandControls() {
     height: "100%",
     transform: "scaleX(-1)", // mirror for display only; maths uses raw coords
   };
+
+  const editing = status === "stretching" || status === "scaling";
 
   return (
     <div
@@ -427,8 +543,9 @@ export default function HandControls() {
           padding: "4px 8px",
           fontSize: 12,
           color: "#fff",
-          background:
-            status === "rotating" || status === "zooming"
+          background: editing
+            ? "#0696d7"
+            : status === "rotating" || status === "zooming"
               ? "#16a34a"
               : status === "tracking"
                 ? "#2563eb"

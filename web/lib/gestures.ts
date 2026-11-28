@@ -7,6 +7,8 @@
 //   - y grows downward.
 // The preview is mirrored with CSS only, so the maths always uses raw coordinates.
 
+import type { Shape, Vec3 } from "@/lib/geometry";
+
 export type Point = { x: number; y: number };
 export type Landmark = Point & { z?: number };
 export type Hand = Landmark[]; // 21 landmarks per hand
@@ -270,4 +272,86 @@ export function zoomFactor(
   const f = currGap / prevGap;
   if (Math.abs(f - 1) <= deadZone) return 1;
   return Math.min(maxStep, Math.max(1 / maxStep, f));
+}
+
+// ---------- Hand editing (grab a shape, resize it with two hands) ----------
+
+// Master switch. false = hands only move the camera, exactly like before.
+export const HAND_EDIT = true;
+
+// The hand only reaches the middle of the camera frame comfortably, so the middle
+// 70% of the frame maps to the whole viewport.
+export const CURSOR_MARGIN = 0.15;
+
+// Resize limits per gesture (0.2x .. 5x of the size when you grabbed it).
+export const SCALE_MIN = 0.2;
+export const SCALE_MAX = 5;
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/**
+ * Pinch point (raw camera coords) -> cursor position as a fraction of the viewport.
+ * x is un-mirrored so the cursor moves the same way your hand does.
+ */
+export function cursorFromPoint(p: Point, margin = CURSOR_MARGIN): Point {
+  const span = 1 - 2 * margin;
+  return { x: clamp01((1 - p.x - margin) / span), y: clamp01((p.y - margin) / span) };
+}
+
+/** Half the shape's height (mm). Used to keep its bottom on the same spot when resizing. */
+export function halfHeight(shape: Shape): number {
+  const d = shape.dims as Record<string, number>;
+  if (shape.type === "box") return (d.y ?? 0) / 2;
+  if (shape.type === "sphere") return d.radius ?? 0;
+  return (d.height ?? 0) / 2; // cylinder, cone
+}
+
+/**
+ * Where the shape's centre goes when scaled by `s`, keeping its bottom where it was
+ * (a part sitting on the floor stays on the floor instead of sinking into it).
+ */
+export function scaledPosition(shape: Shape, s: number): Vec3 {
+  const [x, y, z] = shape.position;
+  const h = halfHeight(shape);
+  const bottom = y - h;
+  return [x, bottom + h * s, z];
+}
+
+/** New dims + position for the API, every size multiplied by `s`, rounded to 1 mm. */
+export function scaledShape(shape: Shape, s: number): { dims: Shape["dims"]; position: Vec3 } {
+  const dims: Record<string, number> = {};
+  for (const [k, v] of Object.entries(shape.dims as Record<string, number>)) {
+    dims[k] = Math.max(1, Math.round(v * s));
+  }
+  const [x, y, z] = scaledPosition(shape, s);
+  return { dims: dims as Shape["dims"], position: [x, Math.round(y * 10) / 10, z] };
+}
+
+// ---------- Cursor smoothing: One-Euro filter ----------
+// Strong smoothing when the hand moves slowly (kills jitter when aiming at a handle),
+// light smoothing when it moves fast (no lag on big moves). Standard for pointers.
+//   EURO_MIN_CUTOFF: lower = steadier when still (more lag)
+//   EURO_BETA:       higher = less lag on fast moves
+export const EURO_MIN_CUTOFF = 1.5;
+export const EURO_BETA = 6;
+
+export type EuroState = { x: number; dx: number; t: number } | null;
+
+const euroAlpha = (cutoff: number, dt: number) => 1 / (1 + 1 / (2 * Math.PI * cutoff * dt));
+
+/** Filter one value. t in seconds. Returns the filtered value and the state to pass next time. */
+export function oneEuro(
+  prev: EuroState,
+  value: number,
+  t: number,
+  minCutoff = EURO_MIN_CUTOFF,
+  beta = EURO_BETA,
+): { value: number; state: EuroState } {
+  if (!prev || t <= prev.t) return { value, state: { x: value, dx: 0, t } };
+  const dt = t - prev.t;
+  const rawDx = (value - prev.x) / dt;
+  const dx = prev.dx + euroAlpha(1, dt) * (rawDx - prev.dx);
+  const cutoff = minCutoff + beta * Math.abs(dx);
+  const x = prev.x + euroAlpha(cutoff, dt) * (value - prev.x);
+  return { value: x, state: { x, dx, t } };
 }
