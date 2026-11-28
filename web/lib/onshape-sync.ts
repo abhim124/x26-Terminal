@@ -31,6 +31,8 @@ export type OnshapeLink = {
   snapshot: Record<string, OnshapePartValues>;
   linkedAt: string;
   webhookId?: string;
+  /** Features other than "Forge model" at the last sync (kept so every poll can report it). */
+  extraFeatures?: number;
 };
 
 export type SyncChange = { id: string; name: string; what: string };
@@ -97,7 +99,8 @@ export async function readOnshapeValues(link: OnshapeLink): Promise<Record<strin
     "read values",
     "POST",
     `/partstudios/d/${link.did}/w/${link.wid}/e/${link.psid}/featurescript`,
-    { script: 'function(context is Context, queries is map) { return getVariable(context, "forge"); }', queries: [] },
+    // `queries` must be a map (Onshape rejects an array here with a 400).
+    { script: 'function(context is Context, queries is map) { return getVariable(context, "forge"); }', queries: {} },
   );
   const decoded = decodeFs(res.result);
   if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) return {};
@@ -195,9 +198,23 @@ export async function syncFromOnshape(force = false): Promise<SyncResult> {
   if (!link) return { linked: false, changed: false, changes: [] };
 
   const mv = await partStudioMicroversion(link);
-  if (!force && mv && mv === link.mv) return { linked: true, changed: false, url: link.url, changes: [], mv };
+  // Unchanged since the last sync (by us or by the webhook): still report the stored feature count,
+  // so a viewer that missed the change (the webhook got there first) knows to show the Onshape view.
+  if (!force && mv && mv === link.mv) {
+    return { linked: true, changed: false, url: link.url, changes: [], extraFeatures: link.extraFeatures ?? 0, mv };
+  }
 
-  const [values, extraFeatures, scene] = await Promise.all([readOnshapeValues(link), countExtraFeatures(link), getScene()]);
+  const extraFeatures = await countExtraFeatures(link);
+  let values: Record<string, OnshapePartValues>;
+  try {
+    values = await readOnshapeValues(link);
+  } catch (err) {
+    // Couldn't read the part values: keep the feature count (for the mesh view) but don't mark this
+    // version as seen, so the next poll tries the values again.
+    await saveLink({ ...link, extraFeatures });
+    throw err;
+  }
+  const scene = await getScene();
   const changes: SyncChange[] = [];
 
   for (const [id, now] of Object.entries(values)) {
@@ -225,7 +242,7 @@ export async function syncFromOnshape(force = false): Promise<SyncResult> {
     }
   }
 
-  await saveLink({ ...link, mv: mv ?? link.mv, snapshot: { ...link.snapshot, ...values } });
+  await saveLink({ ...link, mv: mv ?? link.mv, snapshot: { ...link.snapshot, ...values }, extraFeatures });
   return { linked: true, changed: changes.length > 0, url: link.url, changes, extraFeatures, mv };
 }
 
