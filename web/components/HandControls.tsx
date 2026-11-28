@@ -60,15 +60,15 @@ type Status =
   | "selected";
 
 const STATUS_LABEL: Record<Status, string> = {
-  loading: "Starting camera…",
-  error: "Camera error",
+  loading: "Hands",
+  error: "Camera unavailable",
   "no-hand": "No hand",
   tracking: "Tracking",
   rotating: "Rotating",
-  zooming: "Zoom / pan",
-  stretching: "Stretching side",
-  scaling: "Moving · drag to place, open hand to drop",
-  selected: "Selected · pinch a dot to stretch, the shape to move",
+  zooming: "Zoom and pan",
+  stretching: "Stretching",
+  scaling: "Moving",
+  selected: "Part selected",
   off: "Hands off",
 };
 
@@ -84,16 +84,28 @@ type Track = {
 
 type PickHit = "handle" | "body" | "select" | null;
 
-// On-screen guide under the webcam. The row for the gesture you're doing lights up,
-// so the audience can follow what the hands are doing.
-const GUIDE: { id: string; gesture: string; action: string; active: Status[] }[] = [
-  { id: "rotate", gesture: "Pinch + drag", action: "Rotate view", active: ["rotating"] },
-  { id: "select", gesture: "Pinch a part", action: "Select · then drag to move", active: ["selected", "scaling"] },
-  { id: "stretch", gesture: "Pinch a dot", action: "Stretch that side", active: ["stretching"] },
-  { id: "zoom", gesture: "Two hands", action: "Zoom · move together to pan", active: ["zooming"] },
-];
+// One quiet hint line under the webcam: what you can do next, for the current state.
+const HINT: Record<Status, string> = {
+  loading: "Starting camera…",
+  error: "Allow camera access to use hands",
+  off: "Press H to turn hands back on",
+  "no-hand": "Raise a hand to start",
+  tracking: "Pinch to rotate · pinch a part to select",
+  rotating: "Two hands to zoom and pan",
+  zooming: "Move both hands together to pan",
+  selected: "Pinch a dot to stretch · pinch the part to move",
+  stretching: "Open your hand to apply",
+  scaling: "Open your hand to drop it here",
+};
 
-export default function HandControls() {
+// Workspace look (matches components/workspace/theme.ts).
+const LOOK = {
+  light: { card: "rgba(255,255,255,0.94)", border: "#d9dde3", text: "#1f2933", muted: "#6b7480", accent: "#0696d7" },
+  dark: { card: "rgba(35,38,43,0.94)", border: "#3a3f47", text: "#e6e8eb", muted: "#9aa3ad", accent: "#2aa6e0" },
+} as const;
+const FONT = "var(--font-geist-sans), system-ui, sans-serif";
+
+export default function HandControls({ theme = "light" }: { theme?: "light" | "dark" }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<Status>("loading");
@@ -238,7 +250,7 @@ export default function HandControls() {
       const h = canvas.height;
 
       hands.forEach((hand, i) => {
-        const color = pinchFlags[i] ? "#22c55e" : "#ffffff";
+        const color = pinchFlags[i] ? "#2aa6e0" : "rgba(255,255,255,0.85)";
         ctx.strokeStyle = color;
         ctx.fillStyle = color;
         ctx.lineWidth = 2;
@@ -259,18 +271,6 @@ export default function HandControls() {
           ctx.arc(p.x * w, p.y * h, 8, 0, Math.PI * 2);
           ctx.stroke();
         }
-        // Live grab number next to the wrist, for tuning. The canvas is mirrored
-        // with CSS, so flip the text back to make it readable.
-        const wr = hand[0];
-        ctx.save();
-        ctx.scale(-1, 1);
-        ctx.font = "bold 28px system-ui, sans-serif";
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = "#000";
-        const label = ratios[i].toFixed(2);
-        ctx.strokeText(label, -wr.x * w - 30, wr.y * h + 40);
-        ctx.fillText(label, -wr.x * w - 30, wr.y * h + 40);
-        ctx.restore();
       });
     }
 
@@ -558,7 +558,17 @@ export default function HandControls() {
     transform: "scaleX(-1)", // mirror for display only; maths uses raw coords
   };
 
+  const look = LOOK[theme];
   const editing = status === "stretching" || status === "scaling" || status === "selected";
+  const moving = status === "rotating" || status === "zooming";
+  const dot =
+    status === "error"
+      ? "#e5484d"
+      : editing || moving
+        ? look.accent
+        : status === "tracking"
+          ? "#16a34a"
+          : look.muted;
 
   return (
     <div
@@ -568,87 +578,55 @@ export default function HandControls() {
         bottom: 16,
         width: PREVIEW_WIDTH,
         zIndex: 50,
-        borderRadius: 8,
+        borderRadius: 6,
         overflow: "hidden",
-        background: "#000",
-        boxShadow: "0 4px 16px rgba(0,0,0,0.4)",
-        fontFamily: "system-ui, sans-serif",
+        background: look.card,
+        border: `1px solid ${look.border}`,
+        boxShadow: "0 2px 10px rgba(0,0,0,0.12)",
+        fontFamily: FONT,
+        color: look.text,
       }}
     >
-      <div style={{ position: "relative", width: "100%", aspectRatio: "4 / 3" }}>
-        <video ref={videoRef} muted playsInline style={{ ...mirrored, objectFit: "cover" }} />
+      <div style={{ position: "relative", width: "100%", aspectRatio: "4 / 3", background: "#111" }}>
+        <video ref={videoRef} muted playsInline style={{ ...mirrored, objectFit: "cover", opacity: enabled ? 1 : 0.35 }} />
         <canvas ref={canvasRef} style={mirrored} />
       </div>
-      <div
-        title={error ?? undefined}
-        style={{
-          padding: "4px 8px",
-          fontSize: 12,
-          color: "#fff",
-          background: editing
-            ? "#0696d7"
-            : status === "rotating" || status === "zooming"
-              ? "#16a34a"
-              : status === "tracking"
-                ? "#2563eb"
-                : "#374151",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-        }}
-      >
-        <span>
-          {STATUS_LABEL[status]}
-          {error ? `: ${error}` : ""}
-        </span>
-        <button
-          onClick={toggle}
-          title="Turn hand tracking on/off (H)"
-          style={{
-            font: "inherit",
-            fontSize: 11,
-            padding: "2px 8px",
-            borderRadius: 4,
-            border: "1px solid rgba(255,255,255,0.5)",
-            background: enabled ? "transparent" : "#dc2626",
-            color: "#fff",
-            cursor: "pointer",
-          }}
-        >
-          {enabled ? "Hands: ON" : "Hands: OFF"}
-        </button>
-      </div>
-      {enabled && status !== "error" && (
-        <div style={{ background: "rgba(17,24,39,0.92)", padding: "6px 8px 7px", display: "grid", gap: 3 }}>
-          {GUIDE.map((g) => {
-            const on = g.active.includes(status);
-            return (
-              <div
-                key={g.id}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  fontSize: 11,
-                  lineHeight: "16px",
-                  padding: "1px 6px",
-                  borderRadius: 4,
-                  color: on ? "#fff" : "rgba(255,255,255,0.62)",
-                  background: on ? (g.id === "stretch" || g.id === "select" ? "#0696d7" : "#16a34a") : "transparent",
-                  transition: "background 120ms, color 120ms",
-                }}
-              >
-                <span style={{ fontWeight: 700, whiteSpace: "nowrap" }}>{g.gesture}</span>
-                <span style={{ textAlign: "right" }}>{g.action}</span>
-              </div>
-            );
-          })}
-          <div style={{ fontSize: 10, color: "rgba(255,255,255,0.45)", textAlign: "center", marginTop: 1 }}>
-            Press H to turn hands off · mouse always works
-          </div>
+      <div style={{ padding: "7px 10px 8px", display: "grid", gap: 3 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: "50%",
+              background: dot,
+              flex: "none",
+              transition: "background 150ms",
+            }}
+          />
+          <span title={error ?? undefined} style={{ fontSize: 12, fontWeight: 600, flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {STATUS_LABEL[status]}
+          </span>
+          <button
+            onClick={toggle}
+            title="Turn hand tracking on/off (H)"
+            style={{
+              font: "inherit",
+              fontSize: 11,
+              fontWeight: 600,
+              padding: 0,
+              border: "none",
+              background: "none",
+              color: enabled ? look.muted : look.accent,
+              cursor: "pointer",
+            }}
+          >
+            {enabled ? "Turn off" : "Turn on"}
+          </button>
         </div>
-      )}
+        <div style={{ fontSize: 11, color: look.muted, paddingLeft: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+          {HINT[status]}
+        </div>
+      </div>
     </div>
   );
 }

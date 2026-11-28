@@ -227,7 +227,7 @@ export default function Home() {
               of over the timeline. Unmounting it (HANDS OFF) stops the camera. */}
           {handsOn && (
             <div style={styles.handSlot}>
-              <HandControls />
+              <HandControls theme={theme} />
             </div>
           )}
 
