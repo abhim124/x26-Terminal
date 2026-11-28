@@ -67,8 +67,8 @@ const STATUS_LABEL: Record<Status, string> = {
   rotating: "Rotating",
   zooming: "Zoom / pan",
   stretching: "Stretching side",
-  scaling: "Resizing shape · move up / down",
-  selected: "Selected · pinch a dot or the shape",
+  scaling: "Moving · drag to place, open hand to drop",
+  selected: "Selected · pinch a dot to stretch, the shape to move",
   off: "Hands off",
 };
 

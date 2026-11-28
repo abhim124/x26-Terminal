@@ -385,7 +385,10 @@ type HandleKey = "x+" | "x-" | "z+" | "z-" | "top" | "radius";
 type HandleSpec = { key: HandleKey; local: THREE.Vector3; axis: THREE.Vector3 };
 
 const HANDLE_PICK_RADIUS = 0.04; // fraction of viewport width: how close the hand must be
-const BODY_SCALE_PX = 110; // px of vertical cursor movement for e (~2.7x) scale
+const BODY_SCALE_PX = 110; // (unused while body-pinch = move) px for e (~2.7x) scale
+const MOVE_SNAP = 5; // moved parts snap to a 5 mm grid so they line up cleanly
+
+const moveText = (p: Vec3) => `X ${Math.round(p[0])} · Z ${Math.round(p[2])} mm`;
 
 function dimsOf(shape: Shape): Record<string, number> {
   return { ...(shape.dims as Record<string, number>) };
@@ -455,7 +458,8 @@ function dimsText(shape: Shape, d: Record<string, number>): string {
 
 type Drag = {
   shape: Shape; // as it was when grabbed
-  handle: HandleSpec | null; // null = whole-shape resize
+  handle: HandleSpec | null; // null = move the whole shape along the floor
+  floorHit: THREE.Vector3 | null; // where the cursor ray hit the shape's floor plane at grab time
   rot: THREE.Euler;
   start: { x: number; y: number }; // cursor, px in the canvas
   dirPx: THREE.Vector2; // screen px per mm along the handle axis
@@ -515,6 +519,16 @@ function HandleEditor({
       const { size } = latest.current;
       return new THREE.Vector2((tmp.x * 0.5 + 0.5) * size.width, (-tmp.y * 0.5 + 0.5) * size.height);
     };
+    // Where the cursor's ray meets the horizontal plane at height y (for moving parts).
+    const floorAt = (px: THREE.Vector2, y: number) => {
+      const { size } = latest.current;
+      ndc.set((px.x / size.width) * 2 - 1, -((px.y / size.height) * 2 - 1));
+      camera.updateMatrixWorld();
+      ray.setFromCamera(ndc, camera);
+      const out = new THREE.Vector3();
+      return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), out) ? out : null;
+    };
+
     const worldOf = (shape: Shape, h: HandleSpec, r: THREE.Euler) =>
       h.local.clone().applyEuler(r).add(new THREE.Vector3(...toVec3(shape.position)));
 
@@ -547,7 +561,8 @@ function HandleEditor({
         }
       }
       group?.position.set(...live.position);
-      if (readoutRef.current) readoutRef.current.textContent = dimsText(shape, live.dims);
+      if (readoutRef.current)
+        readoutRef.current.textContent = dr.handle ? dimsText(shape, live.dims) : moveText(live.position);
       setLive({ id: shape.id, shape: { ...shape, dims: live.dims as Shape["dims"], position: live.position } });
       invalidate();
     };
@@ -574,12 +589,13 @@ function HandleEditor({
         rot: r,
         start: { x: px.x, y: px.y },
         dirPx,
+        floorHit: handle ? null : floorAt(px, toVec3(shape.position)[1]),
         live: { dims: dimsOf(shape), position: toVec3(shape.position) },
       };
       setActiveKey(handle?.key ?? null);
       setHoverKey(null);
       if (readoutRef.current) {
-        readoutRef.current.textContent = dimsText(shape, dimsOf(shape));
+        readoutRef.current.textContent = handle ? dimsText(shape, dimsOf(shape)) : moveText(toVec3(shape.position));
         readoutRef.current.style.display = "block";
       }
     };
@@ -593,7 +609,15 @@ function HandleEditor({
         const mm = (dx * dr.dirPx.x + dy * dr.dirPx.y) / dr.dirPx.lengthSq();
         dr.live = stretch(dr.shape, dr.handle, mm, dr.rot);
       } else {
-        dr.live = scaleWhole(dr.shape, clamp(Math.exp(-dy / BODY_SCALE_PX), 0.2, 5));
+        // MOVE: follow the cursor across the floor plane, keep height, snap to the grid.
+        const [x0, y0, z0] = toVec3(dr.shape.position);
+        const hit = dr.floorHit ? floorAt(px, y0) : null;
+        if (!hit || !dr.floorHit) return; // looking edge-on at the floor: ignore this frame
+        const snap = (v: number) => Math.round(v / MOVE_SNAP) * MOVE_SNAP;
+        dr.live = {
+          dims: dimsOf(dr.shape),
+          position: [snap(x0 + hit.x - dr.floorHit.x), y0, snap(z0 + hit.z - dr.floorHit.z)],
+        };
       }
       preview(dr);
     };
@@ -611,6 +635,8 @@ function HandleEditor({
         dims[k] = Math.max(1, Math.round(dr.live.dims[k]));
         if (dims[k] !== Math.round(before[k])) changed = true;
       }
+      const p0 = toVec3(dr.shape.position);
+      if (dr.live.position.some((v, i) => Math.abs(v - p0[i]) >= 0.5)) changed = true; // moved
       if (!changed) {
         resetPreview(dr.shape);
         setLive(null);
