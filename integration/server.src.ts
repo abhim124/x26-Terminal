@@ -5,10 +5,12 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { spawn } from "node:child_process";
 import manifest from "./voiceos.integration.json" with { type: "json" };
 
 const API_URL = (process.env.FORGE_API_URL ?? "https://web-roan-ten-19.vercel.app").replace(/\/$/, "");
 const TIMEOUT_MS = 8000;
+const EXPORT_TIMEOUT_MS = 60000; // export makes several Onshape calls server-side
 
 // ---------- types (mirror CLAUDE.md) ----------
 
@@ -32,18 +34,18 @@ class ToolError extends Error {}
 
 // ---------- API ----------
 
-async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function api<T>(method: string, path: string, body?: unknown, timeoutMs = TIMEOUT_MS): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, {
       method,
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
     const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-    throw new ToolError(timedOut ? "Forge didn't answer within 8 seconds." : "Couldn't reach Forge.");
+    throw new ToolError(timedOut ? `Forge didn't answer within ${Math.round(timeoutMs / 1000)} seconds.` : "Couldn't reach Forge.");
   }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new ToolError(data.error ?? `Forge returned ${res.status}.`);
@@ -216,8 +218,15 @@ function cardFor(tool: string, r: Result): Glance {
   const shape = (r.shape ?? r.removed ?? r.deleted) as ReturnType<typeof summarise> | undefined;
   const status: Record<string, string> = {
     add_shape: "Added", modify_shape: "Updated", delete_shape: "Deleted", cut_hole: "Hole cut",
-    undo: "Undone", get_scene: "Model", reset_scene: "Cleared",
+    undo: "Undone", get_scene: "Model", reset_scene: "Cleared", export_model: "In Onshape",
   };
+  if (tool === "export_model" && typeof r.url === "string") {
+    return card(r.fallback ? "Code in Onshape" : "In Onshape", [
+      ["Onshape", r.opened ? "Opened in your browser" : "Open the link below"],
+      ["Link", r.url],
+      total(n),
+    ]);
+  }
   if (shape) {
     return card(status[tool] ?? "Done", [
       ["Shape", `${shapeLabel(shape as unknown as Shape)} · ${shape.name}`],
@@ -381,6 +390,36 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
         .join("; ")}.`,
       shapes: scene.shapes.map(summarise),
       total_shapes: scene.shapes.length,
+    };
+  },
+
+  async export_model() {
+    const r = await api<{ url: string; fallback?: boolean; featureStatus?: string; shapes?: number }>(
+      "POST",
+      "/api/export/onshape",
+      undefined,
+      EXPORT_TIMEOUT_MS,
+    );
+    // Open it on this machine (the demo Mac) so the model is on screen in Onshape straight away.
+    let opened = false;
+    try {
+      const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+      const child = spawn(cmd, [r.url], { detached: true, stdio: "ignore" });
+      child.on("error", () => {}); // a missing opener must never crash the MCP server
+      child.unref();
+      opened = true;
+    } catch {
+      opened = false;
+    }
+    const n = r.shapes ?? 0;
+    return {
+      message: r.fallback
+        ? `Sent the model to Onshape, but it didn't build automatically (${r.featureStatus}). The code is in the Feature Studio; open the Part Studio and add the Forge model feature.`
+        : `Exported ${n} shape${n === 1 ? "" : "s"} to Onshape as real solids${opened ? " and opened it in your browser" : ""}.`,
+      url: r.url,
+      fallback: !!r.fallback,
+      opened,
+      total_shapes: n,
     };
   },
 

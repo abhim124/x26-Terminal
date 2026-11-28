@@ -27,7 +27,7 @@ const host = new URL(apiUrl).hostname;
 const domains = manifest.permissions.flatMap((p: { kind: string; domains?: string[] }) => (p.kind === "network" ? p.domains ?? [] : []));
 check(domains.includes(host), `network permission covers ${host}`);
 
-const expected = ["add_shape", "confirm_action", "modify_shape", "delete_shape", "cut_hole", "undo", "get_scene", "reset_scene"];
+const expected = ["add_shape", "confirm_action", "modify_shape", "delete_shape", "cut_hole", "undo", "get_scene", "reset_scene", "export_model"];
 const names = manifest.tools.map((t) => t.name);
 check(expected.every((n) => names.includes(n)) && names.length === expected.length, `tools are exactly ${expected.join(", ")}`);
 

@@ -38,7 +38,8 @@ export default function Home() {
   const [theme, setTheme] = useState<Theme>("light");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [handsOn, setHandsOn] = useState(true);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; href?: string } | null>(null);
+  const [exporting, setExporting] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const t = THEMES[theme];
@@ -47,10 +48,10 @@ export default function Home() {
 
   // ---------- API actions ----------
 
-  const showToast = (msg: string) => {
-    setToast(msg);
+  const showToast = (text: string, href?: string) => {
+    setToast({ text, href });
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 3000);
+    toastTimer.current = setTimeout(() => setToast(null), href ? 10000 : 3000);
   };
 
   const post = async (url: string, body?: unknown) => {
@@ -86,6 +87,45 @@ export default function Home() {
     });
   };
 
+  // Export: rebuild the model as real solids in a new Onshape document and open it.
+  // The tab is opened synchronously on click (popup blockers allow that), then pointed at Onshape.
+  const exportToOnshape = async () => {
+    if (exporting) return;
+    const tab = window.open("", "_blank");
+    try {
+      tab?.document.write(
+        `<title>Sending to Onshape…</title><body style="font:16px system-ui;padding:32px;color:#1f2933">Sending your model to Onshape…</body>`,
+      );
+    } catch {
+      /* ignore */
+    }
+    setExporting(true);
+    showToast("Sending your model to Onshape…");
+    try {
+      const res = await fetch("/api/export/onshape", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        // In DEMO mode the server has no scene, so send what's on screen.
+        body: JSON.stringify(status === "demo" ? { scene } : {}),
+      });
+      const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string; fallback?: boolean };
+      if (!res.ok || !data.url) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (tab && !tab.closed) tab.location.href = data.url;
+      else window.open(data.url, "_blank");
+      showToast(
+        data.fallback
+          ? "Code is in Onshape: open the Forge feature to build it"
+          : "Opened in Onshape",
+        data.url,
+      );
+    } catch (e) {
+      tab?.close();
+      showToast(`Export failed: ${(e as Error).message}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   // ---------- Layout ----------
 
   return (
@@ -100,7 +140,13 @@ export default function Home() {
         onToggleHands={() => setHandsOn((v) => !v)}
       />
 
-      <Ribbon t={t} onCreate={createShape} onUndo={() => void post("/api/undo")} />
+      <Ribbon
+        t={t}
+        onCreate={createShape}
+        onUndo={() => void post("/api/undo")}
+        onExportOnshape={() => void exportToOnshape()}
+        exporting={exporting}
+      />
 
       <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
         <FeatureList t={t} shapes={shapes} selectedId={selectedId} flashId={flashId} onSelect={setSelectedId} />
@@ -118,7 +164,16 @@ export default function Home() {
             </div>
           )}
 
-          {toast && <div style={{ ...styles.toast, background: t.floating, borderColor: t.border }}>{toast}</div>}
+          {toast && (
+            <div style={{ ...styles.toast, background: t.floating, borderColor: t.border }}>
+              {toast.text}
+              {toast.href && (
+                <a href={toast.href} target="_blank" rel="noreferrer" style={{ marginLeft: 10, color: t.accent, fontWeight: 600 }}>
+                  Open ↗
+                </a>
+              )}
+            </div>
+          )}
         </main>
       </div>
 

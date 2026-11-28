@@ -5,7 +5,7 @@
 
 import type { CSSProperties, ReactNode } from "react";
 import { SHAPE_TYPE_LABEL, type ShapeType } from "@/lib/geometry";
-import { ShapeIcon, UndoIcon } from "./icons";
+import { ExportIcon, ShapeIcon, UndoIcon } from "./icons";
 import type { Tokens } from "./theme";
 
 const CREATE_TYPES: ShapeType[] = ["box", "cylinder", "sphere", "cone"];
@@ -33,10 +33,14 @@ export default function Ribbon({
   t,
   onCreate,
   onUndo,
+  onExportOnshape,
+  exporting,
 }: {
   t: Tokens;
   onCreate: (type: ShapeType) => void;
   onUndo: () => void;
+  onExportOnshape: () => void;
+  exporting: boolean;
 }) {
   const button: CSSProperties = {
     display: "flex",
@@ -78,6 +82,19 @@ export default function Ribbon({
           <button style={button} onClick={onUndo} title="Undo last feature">
             <UndoIcon />
             Undo
+          </button>
+        </Group>
+        <Group label="EXPORT" t={t}>
+          <button
+            style={{ ...button, opacity: exporting ? 0.6 : 1, cursor: exporting ? "progress" : "pointer" }}
+            onClick={onExportOnshape}
+            disabled={exporting}
+            title="Rebuild this model as real solids in a new Onshape document"
+          >
+            <span style={{ color: t.accent, display: "flex" }}>
+              <ExportIcon />
+            </span>
+            {exporting ? "Sending…" : "Onshape"}
           </button>
         </Group>
       </div>

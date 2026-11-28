@@ -52,7 +52,8 @@
       "mounting hole",
       "radius",
       "diameter",
-      "extrude"
+      "extrude",
+      "Onshape"
     ]
   },
   "intents": [
@@ -160,6 +161,25 @@
       },
       "response": {
         "en": "Deleting it."
+      }
+    },
+    {
+      "name": "export_to_onshape",
+      "tool": "export_model",
+      "description": "The user wants to send the Forge 3D model to Onshape. Do NOT match exporting files, documents or anything in other apps.",
+      "utterances": {
+        "en": [
+          "Export to Onshape",
+          "Send it to Onshape",
+          "Open it in Onshape",
+          "Export the model",
+          "Send the model to Onshape",
+          "Put it in Onshape",
+          "I'm done, export it"
+        ]
+      },
+      "response": {
+        "en": "Sending it to Onshape."
       }
     }
   ],
@@ -510,6 +530,16 @@
             }
           ]
         }
+      }
+    },
+    {
+      "name": "export_model",
+      "title": "Export to Onshape",
+      "description": "Export the 3D model to Onshape. Use when the user says export, send it to Onshape, open it in Onshape, or that they're done or finished prototyping. Rebuilds every shape as real CAD solids with the holes cut, in a new Onshape document, and opens it in the browser.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
       }
     }
   ]

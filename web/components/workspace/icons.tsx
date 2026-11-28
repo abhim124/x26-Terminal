@@ -62,6 +62,13 @@ export const UndoIcon = () => (
   </Icon>
 );
 
+export const ExportIcon = () => (
+  <Icon>
+    <path d="M10 13V3M6 7l4-4 4 4" />
+    <path d="M4 11v5h12v-5" />
+  </Icon>
+);
+
 export const FitIcon = () => (
   <Icon>
     <path d="M3 9.5 10 3l7 6.5" />
