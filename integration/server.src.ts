@@ -12,6 +12,8 @@ import { join } from "node:path";
 import manifest from "./voiceos.integration.json" with { type: "json" };
 
 const API_URL = (process.env.FORGE_API_URL ?? "https://web-roan-ten-19.vercel.app").replace(/\/$/, "");
+/** Running on Vercel behind /api/mcp (no local Mac: no files, no `open`, no memory between requests). */
+const hosted = () => process.env.FORGE_HOSTED === "1" || process.env.VERCEL === "1";
 const TIMEOUT_MS = 8000;
 const EXPORT_TIMEOUT_MS = 60000; // export makes several Onshape calls server-side
 
@@ -353,7 +355,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
   async add_shape(a) {
     const { body, where } = await buildAddBody(a);
     if (SPOKEN_CONFIRM) {
-      setPending("add_shape", a);
+      await setPending("add_shape", a);
       return {
         message: `Ready to add ${describeAddBody(body, where)}. Ask the user to confirm, and call confirm_action only after they say yes.`,
         needs_confirmation: true,
@@ -378,7 +380,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
       known.add(String(piece.name).toLowerCase());
     }
     if (SPOKEN_CONFIRM) {
-      setPending("build_part", a);
+      await setPending("build_part", a);
       return {
         message: `Ready to build ${partName} from ${pieces.length} piece${pieces.length === 1 ? "" : "s"}: ${pieces.map(describePiece).join("; ")}. Ask the user to confirm, and call confirm_action only after they say yes.`,
         needs_confirmation: true,
@@ -391,12 +393,8 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
   },
 
   async confirm_action() {
-    const p = pending;
-    if (!p || p.expires < Date.now()) {
-      pending = null;
-      throw new ToolError("There's nothing waiting to be confirmed. Ask again what to build.");
-    }
-    pending = null;
+    const p = await takePending();
+    if (!p) throw new ToolError("There's nothing waiting to be confirmed. Ask again what to build.");
     if (p.tool === "add_shape") return doAddShape((await buildAddBody(p.args)).body);
     if (p.tool === "build_part") return doBuildPart(p.args);
     return doReset();
@@ -638,6 +636,20 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     const solids = scene.shapes.filter((s) => s.op === "add");
     if (!solids.length) throw new ToolError("The model is empty: build something before printing it.");
 
+    if (hosted()) {
+      // No Mac here: the open Forge page shows an "Open in <slicer>" button with the slicer's web link.
+      const file3mf = `${API_URL}/api/print/forge-model.3mf`;
+      const link = which === "orca" ? `orcaslicer://open?file=${encodeURIComponent(file3mf)}` : `bambustudioopen://${encodeURIComponent(file3mf)}`;
+      await api("POST", "/api/remote/action", { kind: "slicer", label: `Open in ${name}`, url: link, file: file3mf });
+      return {
+        message: `The print file is ready. Click "Open in ${name}" on the Forge page to open it, then press Slice and Print.`,
+        slicer: name,
+        opened: false,
+        file: file3mf,
+        total_shapes: scene.shapes.length,
+      };
+    }
+
     // 1. Download the print file (holes cut, millimetres, on the bed). The desktop slicers get an STL:
     //    every slicer imports it as plain geometry, with none of the 3MF project handling that made
     //    Bambu Studio report "no geometry". The 3MF stays for the browser link (Bambu only takes 3MF by URL).
@@ -739,8 +751,11 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
       EXPORT_TIMEOUT_MS,
     );
     // Open it on this machine (the demo Mac) so the model is on screen in Onshape straight away.
+    // Hosted: no machine to open it on, so the open Forge page offers an "Open in Onshape" button.
     let opened = false;
-    try {
+    if (hosted()) {
+      await api("POST", "/api/remote/action", { kind: "onshape", label: "Open in Onshape", url: r.url }).catch(() => {});
+    } else try {
       const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
       const child = spawn(cmd, [r.url], { detached: true, stdio: "ignore" });
       child.on("error", () => {}); // a missing opener must never crash the MCP server
@@ -753,7 +768,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
     return {
       message: r.fallback
         ? `Sent the model to Onshape, but it didn't build automatically (${r.featureStatus}). The code is in the Feature Studio; open the Part Studio and add the Forge model feature.`
-        : `Exported ${n} shape${n === 1 ? "" : "s"} to Onshape as real solids${opened ? " and opened it in your browser" : ""}.`,
+        : `Exported ${n} shape${n === 1 ? "" : "s"} to Onshape as real solids${opened ? " and opened it in your browser" : hosted() ? '. Click "Open in Onshape" on the Forge page' : ""}.`,
       url: r.url,
       fallback: !!r.fallback,
       opened,
@@ -785,7 +800,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
   async reset_scene(a) {
     if (SPOKEN_CONFIRM) {
       const scene = await getScene();
-      setPending("reset_scene", a);
+      await setPending("reset_scene", a);
       return {
         message: `Ready to clear the whole model (${scene.shapes.length} shape${scene.shapes.length === 1 ? "" : "s"}). This can't be undone. Ask the user to confirm, and call confirm_action only after they say yes.`,
         needs_confirmation: true,
@@ -883,8 +898,20 @@ const PENDING_TTL_MS = 2 * 60 * 1000;
 type PendingTool = "add_shape" | "reset_scene" | "build_part";
 let pending: { tool: PendingTool; args: Args; expires: number } | null = null;
 
-function setPending(tool: PendingTool, args: Args) {
+async function setPending(tool: PendingTool, args: Args) {
   pending = { tool, args: { ...args }, expires: Date.now() + PENDING_TTL_MS };
+  if (hosted()) await api("PUT", "/api/remote/pending", pending);
+}
+
+/** The add / build / clear waiting for "yes" (cleared once taken), or null. */
+async function takePending(): Promise<{ tool: PendingTool; args: Args; expires: number } | null> {
+  let p = pending;
+  if (hosted()) {
+    p = (await api<{ pending: typeof pending }>("GET", "/api/remote/pending")).pending;
+    await api("DELETE", "/api/remote/pending");
+  }
+  pending = null;
+  return p && p.expires >= Date.now() ? p : null;
 }
 
 /** Validates add_shape arguments and builds the API body (throws ToolError on bad input). */
@@ -984,7 +1011,7 @@ type ManifestTool = {
   annotations?: Record<string, unknown>;
 };
 
-const tools = (manifest.tools as ManifestTool[]).map(({ name, title, description, inputSchema, annotations }) => ({
+export const tools = (manifest.tools as ManifestTool[]).map(({ name, title, description, inputSchema, annotations }) => ({
   name,
   title,
   description,
