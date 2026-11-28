@@ -26,6 +26,8 @@ export default function ConnectPage() {
         </li>
       </ol>
 
+      <Link href="/" style={openForge}>Open Forge →</Link>
+
       <h2 style={{ fontSize: 20, marginTop: 32 }}>Try saying</h2>
       <ul style={{ lineHeight: 1.8, paddingLeft: 20 }}>
         <li>“Design a headphone stand” … “Yes”</li>
@@ -46,4 +48,5 @@ export default function ConnectPage() {
 
 // Its own light surface: the site body can be dark (theme), and this page uses dark text.
 const shell: React.CSSProperties = { minHeight: "100vh", background: "#ffffff", colorScheme: "light" };
+const openForge: React.CSSProperties = { display: "inline-block", marginTop: 8, background: "#111827", color: "#fff", borderRadius: 10, padding: "12px 18px", fontWeight: 600, textDecoration: "none" };
 const page: React.CSSProperties = { maxWidth: 680, margin: "0 auto", padding: "48px 16px", font: "16px/1.5 var(--font-geist-sans), system-ui, sans-serif", color: "#111827" };
