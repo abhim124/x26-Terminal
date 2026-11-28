@@ -217,7 +217,7 @@ function shapeKey(shape: Shape): string {
 
 // How far a two-hand pan moves the view: 1 = moving your hands across the whole camera
 // frame slides the view by one screen width.
-const PAN_GAIN = 2.5;
+const PAN_GAIN = 2.2;
 const FOCUS_MS = 350; // glide time when the orbit pivot moves to a newly selected shape
 
 function CameraRig({
