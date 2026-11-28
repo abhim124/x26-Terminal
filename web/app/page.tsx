@@ -72,7 +72,7 @@ export default function Home() {
   const mirrorAvailable = !!mirrorStl && extraFeatures > 0;
   const mirrorOn = mirrorAvailable && (mirrorChoice ?? true);
 
-  const request = async (method: "POST" | "DELETE", url: string, body?: unknown) => {
+  const request = async (method: "POST" | "DELETE" | "PATCH", url: string, body?: unknown) => {
     try {
       const res = await fetch(url, {
         method,
@@ -95,6 +95,10 @@ export default function Home() {
     }
   };
   const post = (url: string, body?: unknown) => request("POST", url, body);
+
+  // Part name (shown in the app bar and the browser tree). Rename = PATCH /api/scene { name }.
+  const partName = scene.name;
+  const renamePart = (name: string) => void request("PATCH", "/api/scene", { name });
 
   const selected = shapes.find((s) => s.id === selectedId) ?? null;
 
@@ -190,7 +194,8 @@ export default function Home() {
         handState={handState}
         handsOn={handsOn}
         onToggleHands={() => setHandsOn((v) => !v)}
-        onshapeUrl={onshapeUrl}
+        partName={partName}
+        onRename={renamePart}
       />
 
       <Ribbon
@@ -201,10 +206,19 @@ export default function Home() {
         selectedName={selected ? selected.name || selected.id : null}
         onExportOnshape={() => void exportToOnshape()}
         exporting={exporting}
+        partName={partName}
       />
 
       <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
-        <FeatureList t={t} shapes={shapes} selectedId={selectedId} flashId={flashId} onSelect={setSelectedId} />
+        <FeatureList
+          t={t}
+          shapes={shapes}
+          selectedId={selectedId}
+          flashId={flashId}
+          onSelect={setSelectedId}
+          partName={partName}
+          onRename={renamePart}
+        />
 
         <main style={{ flex: 1, position: "relative", minWidth: 0 }}>
           <Viewer
