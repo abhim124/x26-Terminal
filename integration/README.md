@@ -12,8 +12,12 @@ MCP server that VoiceOS runs with `bun server.ts`. It calls the Forge API at
 ## Install in VoiceOS
 
 1. `bun install && bun run build && bun verify.ts`
-2. VoiceOS → **Settings → Agent Mode → Integrations → Install from folder** → pick this `integration/` folder.
-3. After any edit: `bun run build`, then reload the integration in VoiceOS.
+2. If your VoiceOS has **Settings → Agent Mode → Integrations → Install from folder**, pick this `integration/` folder
+   (full experience: confirmation cards, vocabulary, the Forge name and icon).
+3. Otherwise (VoiceOS 0.1.43 has no such button): **Apps → Custom → Create**, paste
+   `node /ABSOLUTE/PATH/TO/x26-Terminal/integration/server.node.mjs` and submit. VoiceOS adds it as a custom MCP
+   server. All 7 tools and result cards work; the manifest's confirmation cards and vocabulary don't apply this way.
+4. After any edit: `bun run build`, then reload/restart the integration in VoiceOS.
 
 ## Tools
 
