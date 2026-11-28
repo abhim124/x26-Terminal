@@ -19,6 +19,7 @@ import Ribbon from "@/components/workspace/Ribbon";
 import Timeline from "@/components/workspace/Timeline";
 import { FONT, THEMES, type Theme } from "@/components/workspace/theme";
 import { useHandState } from "@/components/workspace/useHandState";
+import { ONSHAPE_SYNC_EVENT, useOnshapeSync } from "@/components/workspace/useOnshapeSync";
 import { REFRESH_EVENT, useSceneSync } from "@/components/workspace/useSceneSync";
 
 // WebGL must never be server-rendered.
@@ -41,9 +42,11 @@ export default function Home() {
   const [handsOn, setHandsOn] = useState(true);
   const [toast, setToast] = useState<{ text: string; href?: string } | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [mirrorChoice, setMirrorChoice] = useState<boolean | null>(null); // null = automatic
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const t = THEMES[theme];
+
   const shapes = scene.shapes;
   const newestId = shapes.length ? shapes[shapes.length - 1].id : null;
 
@@ -54,6 +57,19 @@ export default function Home() {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), href ? 10000 : 3000);
   };
+
+  // Onshape → Forge: edits made in the linked Onshape document come back into the scene.
+  const { onshapeUrl, extraFeatures, mirrorStl } = useOnshapeSync((changes) => {
+    const first = changes[0];
+    showToast(
+      changes.length === 1
+        ? `From Onshape: ${first.name} ${first.what}`
+        : `From Onshape: ${changes.length} parts updated (${changes.map((c) => c.name).join(", ")})`,
+    );
+  });
+  // Onshape view: automatic when Onshape has geometry Forge can't represent, unless the user chose.
+  const mirrorAvailable = !!mirrorStl && extraFeatures > 0;
+  const mirrorOn = mirrorAvailable && (mirrorChoice ?? true);
 
   const request = async (method: "POST" | "DELETE", url: string, body?: unknown) => {
     try {
@@ -144,6 +160,7 @@ export default function Home() {
       });
       const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string; fallback?: boolean };
       if (!res.ok || !data.url) throw new Error(data.error ?? `HTTP ${res.status}`);
+      window.dispatchEvent(new Event(ONSHAPE_SYNC_EVENT)); // show the ⇄ ONSHAPE link straight away
       if (tab && !tab.closed) tab.location.href = data.url;
       else window.open(data.url, "_blank");
       showToast(
@@ -172,6 +189,7 @@ export default function Home() {
         handState={handState}
         handsOn={handsOn}
         onToggleHands={() => setHandsOn((v) => !v)}
+        onshapeUrl={onshapeUrl}
       />
 
       <Ribbon
@@ -188,8 +206,20 @@ export default function Home() {
         <FeatureList t={t} shapes={shapes} selectedId={selectedId} flashId={flashId} onSelect={setSelectedId} />
 
         <main style={{ flex: 1, position: "relative", minWidth: 0 }}>
-          <Viewer shapes={shapes} selectedId={selectedId} newestId={newestId} onSelect={setSelectedId} theme={theme} />
-          <NavBar t={t} />
+          <Viewer
+            shapes={shapes}
+            selectedId={selectedId}
+            newestId={newestId}
+            onSelect={setSelectedId}
+            theme={theme}
+            mirrorStl={mirrorOn ? mirrorStl : null}
+          />
+          <NavBar
+            t={t}
+            mirrorAvailable={mirrorAvailable}
+            mirrorOn={mirrorOn}
+            onToggleMirror={() => setMirrorChoice(!mirrorOn)}
+          />
 
           {/* HandControls positions itself with position: fixed (right/bottom 16). The transform on
               this box makes it the containing block, so the webcam sits inside the viewport instead

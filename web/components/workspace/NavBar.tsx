@@ -10,7 +10,18 @@ import type { Tokens } from "./theme";
 const fit = () => window.dispatchEvent(new CustomEvent("viewer-command", { detail: { action: "fit" } }));
 const zoom = (factor: number) => window.dispatchEvent(new CustomEvent("hand-zoom", { detail: { factor } }));
 
-export default function NavBar({ t }: { t: Tokens }) {
+export default function NavBar({
+  t,
+  mirrorAvailable = false,
+  mirrorOn = false,
+  onToggleMirror,
+}: {
+  t: Tokens;
+  /** True when the linked Onshape model has geometry Forge can't represent. */
+  mirrorAvailable?: boolean;
+  mirrorOn?: boolean;
+  onToggleMirror?: () => void;
+}) {
   const button: CSSProperties = {
     display: "grid",
     placeItems: "center",
@@ -48,6 +59,23 @@ export default function NavBar({ t }: { t: Tokens }) {
       <button style={button} onClick={() => zoom(0.8)} title="Zoom out">
         <ZoomOutIcon />
       </button>
+      {mirrorAvailable && (
+        <button
+          style={{
+            ...button,
+            width: "auto",
+            padding: "0 10px",
+            fontSize: 12,
+            fontWeight: 600,
+            color: mirrorOn ? t.accent : t.text,
+            background: mirrorOn ? t.accentBg : "transparent",
+          }}
+          onClick={onToggleMirror}
+          title={mirrorOn ? "Show Forge's editable shapes" : "Show the exact Onshape geometry (fillets etc.)"}
+        >
+          {mirrorOn ? "Onshape view" : "Forge view"}
+        </button>
+      )}
     </div>
   );
 }

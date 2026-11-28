@@ -12,6 +12,7 @@ import {
   OrbitControls,
 } from "@react-three/drei";
 import * as THREE from "three";
+import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { REFRESH_EVENT } from "@/components/workspace/useSceneSync";
 import { scaledPosition } from "@/lib/gestures";
 import {
@@ -33,6 +34,8 @@ export type ViewerProps = {
   newestId?: string | null;
   onSelect?: (id: string | null) => void;
   theme?: ViewerTheme;
+  /** Onshape view: the linked Part Studio as binary STL (mm, Z-up), drawn instead of Forge's shapes. */
+  mirrorStl?: ArrayBuffer | null;
 };
 
 // Internal UI → viewer channel (page.tsx nav bar). Not part of the team contract.
@@ -154,6 +157,24 @@ function ShapeMesh({
       </mesh>
 
     </group>
+  );
+}
+
+// ---------- Onshape view (geometry mirror) ----------
+
+function MirrorMesh({ stl, look }: { stl: ArrayBuffer; look: Look }) {
+  const geometry = useMemo(() => {
+    const g = new STLLoader().parse(stl);
+    g.rotateX(-Math.PI / 2); // Onshape Z-up → Forge Y-up: (x, y, z) → (x, z, -y)
+    g.computeVertexNormals();
+    return g;
+  }, [stl]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <mesh geometry={geometry} userData={{ forgeShape: true }}>
+      <meshStandardMaterial color={look.part} roughness={0.38} metalness={0.35} side={THREE.DoubleSide} />
+      <Edges threshold={20} color={look.edge} />
+    </mesh>
   );
 }
 
@@ -716,6 +737,7 @@ export default function Viewer({
   newestId = null,
   onSelect,
   theme = "light",
+  mirrorStl = null,
 }: ViewerProps) {
   const controlsRef = useRef<ControlsImpl>(null);
   const downAt = useRef<{ x: number; y: number } | null>(null);
@@ -724,7 +746,7 @@ export default function Viewer({
   const readoutRef = useRef<HTMLDivElement>(null);
 
   const labels: LabelSpec[] = [];
-  for (const id of new Set([newestId, selectedId])) {
+  for (const id of mirrorStl ? [] : new Set([newestId, selectedId])) {
     const shape = id ? shapes.find((s) => s.id === id) : undefined;
     if (!shape) continue;
     const [x, y, z] = toVec3(shape.position);
@@ -788,7 +810,8 @@ export default function Viewer({
         />
         <axesHelper args={[100]} />
 
-        {shapes.map((shape) => (
+        {mirrorStl && <MirrorMesh stl={mirrorStl} look={look} />}
+        {!mirrorStl && shapes.map((shape) => (
           <ShapeMesh
             key={shapeKey(shape)}
             shape={shape}
@@ -806,14 +829,15 @@ export default function Viewer({
           maxDistance={MAX_RADIUS}
         />
         <CameraRig controlsRef={controlsRef} />
-        <HandleEditor
+        {/* No resize handles in Onshape view: it shows Onshape's mesh, not Forge's shapes. */}
+        {!mirrorStl && <HandleEditor
           shapes={shapes}
           selectedId={selectedId}
           onSelect={onSelect}
           controlsRef={controlsRef}
           look={look}
           readoutRef={readoutRef}
-        />
+        />}
         <LabelTracker labels={labels} elsRef={labelEls} />
 
         {/* ViewCube, top-right like Fusion 360. Click a face to snap to that view. */}

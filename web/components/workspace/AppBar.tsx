@@ -27,6 +27,7 @@ export default function AppBar({
   handState,
   handsOn,
   onToggleHands,
+  onshapeUrl,
 }: {
   t: Tokens;
   theme: Theme;
@@ -35,6 +36,8 @@ export default function AppBar({
   handState: HandState;
   handsOn: boolean;
   onToggleHands: () => void;
+  /** Linked Onshape document (edits there sync back), or null. */
+  onshapeUrl: string | null;
 }) {
   return (
     <header
@@ -91,6 +94,17 @@ export default function AppBar({
         >
           ✋ HANDS {handsOn ? "ON" : "OFF"}
         </button>
+        {onshapeUrl && (
+          <a
+            href={onshapeUrl}
+            target="_blank"
+            rel="noreferrer"
+            title="Linked to Onshape: edits made there sync back here. Click to open."
+            style={{ ...badge, color: t.accent, borderColor: t.accent, background: t.accentBg, textDecoration: "none" }}
+          >
+            ⇄ ONSHAPE
+          </a>
+        )}
         <span style={{ ...badge, color: STATUS_COLOR[status], borderColor: STATUS_COLOR[status] }}>
           ● {status.toUpperCase()}
         </span>

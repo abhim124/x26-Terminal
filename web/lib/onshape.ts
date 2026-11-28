@@ -2,7 +2,7 @@
 // Env: ONSHAPE_ACCESS_KEY, ONSHAPE_SECRET_KEY (required), ONSHAPE_BASE_URL (default https://cad.onshape.com).
 // Never expose these keys to the browser (no NEXT_PUBLIC_ prefix).
 
-import { FALLBACK_HEADER, FEATURE_NAME, sceneToFeatureScript } from "@/lib/export";
+import { FALLBACK_HEADER, FEATURE_NAME, featureParameters, sceneToFeatureScript } from "@/lib/export";
 import type { Scene } from "@/lib/geometry";
 
 const TIMEOUT_MS = 20_000;
@@ -36,7 +36,7 @@ function clean(v: string | undefined): string | undefined {
   return s ? s : undefined;
 }
 
-function config(swap = false) {
+export function config(swap = false) {
   let access = clean(process.env.ONSHAPE_ACCESS_KEY);
   let secret = clean(process.env.ONSHAPE_SECRET_KEY);
   if (swap) [access, secret] = [secret, access];
@@ -49,7 +49,7 @@ function config(swap = false) {
   return { base, auth: "Basic " + Buffer.from(`${access}:${secret}`).toString("base64") };
 }
 
-async function call<T>(step: string, method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(step: string, method: string, path: string, body?: unknown): Promise<T> {
   const { base, auth } = config();
   let res: Response;
   try {
@@ -158,7 +158,7 @@ export async function exportSceneToOnshape(scene: Scene, title: string): Promise
         featureType: FEATURE_NAME,
         name: "Forge model",
         namespace: `e${fsid}::m${mv}`,
-        parameters: [],
+        parameters: featureParameters(scene),
         suppressed: false,
         returnAfterSubfeatures: false,
       },
