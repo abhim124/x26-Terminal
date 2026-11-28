@@ -76,7 +76,7 @@ export default function RemoteActions() {
 }
 
 const card: React.CSSProperties = {
-  position: "fixed", right: 16, bottom: 72, zIndex: 1000, maxWidth: 340, padding: "14px 16px",
+  position: "fixed", left: 12, bottom: 48, zIndex: 1000, maxWidth: 340, padding: "14px 16px", // clear of the webcam preview (bottom right)
   background: "#111827", color: "#f9fafb", borderRadius: 12, boxShadow: "0 10px 30px rgba(0,0,0,.25)",
   font: "14px/1.4 var(--font-geist-sans), system-ui, sans-serif",
 };
