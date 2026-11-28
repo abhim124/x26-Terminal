@@ -45,6 +45,19 @@ function primitive(shape: Shape, fid: string): string {
       return `fCone(context, ${fid}, { "bottomCenter" : ${mm(0, h / 2, 0)}, "bottomRadius" : 0 * millimeter, "topCenter" : ${mm(0, -h / 2, 0)}, "topRadius" : ${len(r)} });`;
     case "sphere":
       return `opSphere(context, ${fid}, { "center" : ${mm(0, 0, 0)}, "radius" : ${len(r)} });`;
+    case "pyramid": {
+      // No pyramid primitive in Onshape: loft from an x-by-z rectangle on the base plane (y = -h/2)
+      // to an apex point (0, +h/2, 0), then delete the helper sketch and point.
+      const sub = (suffix: string) => fid.replace(/"$/, `${suffix}"`);
+      return [
+        `{ var sk = newSketchOnPlane(context, ${sub("sk")}, { "sketchPlane" : plane(${mm(0, -y / 2, 0)}, vector(0, 1, 0), vector(1, 0, 0)) });`,
+        `skRectangle(sk, "base", { "firstCorner" : vector(${n(-x / 2)}, ${n(-z / 2)}) * millimeter, "secondCorner" : vector(${n(x / 2)}, ${n(z / 2)}) * millimeter });`,
+        `skSolve(sk);`,
+        `opPoint(context, ${sub("pt")}, { "point" : ${mm(0, y / 2, 0)} });`,
+        `opLoft(context, ${fid}, { "profileSubqueries" : [qSketchRegion(${sub("sk")}), qCreatedBy(${sub("pt")}, EntityType.VERTEX)], "bodyType" : ToolBodyType.SOLID });`,
+        `opDeleteBodies(context, ${sub("cleanup")}, { "entities" : qUnion([qCreatedBy(${sub("sk")}), qCreatedBy(${sub("pt")})]) }); }`,
+      ].join(" ");
+    }
     case "box":
     default:
       return `fCuboid(context, ${fid}, { "corner1" : ${mm(-x / 2, -y / 2, -z / 2)}, "corner2" : ${mm(x / 2, y / 2, z / 2)} });`;

@@ -39,8 +39,8 @@ Do not change the contract without telling the whole team.
 
 | Field | Values |
 | --- | --- |
-| `type` | `box`, `cylinder`, `sphere`, `cone` |
-| `dims` | box: `{x, y, z}` · cylinder and cone: `{radius, height}` · sphere: `{radius}` |
+| `type` | `box`, `cylinder`, `sphere`, `cone`, `pyramid` |
+| `dims` | box: `{x, y, z}` · cylinder and cone: `{radius, height}` · sphere: `{radius}` · pyramid: `{x, y, z}` (rectangular base x by z, height y, apex up; `position` is the centre of its bounding box) |
 | `op` | `add` (solid) or `subtract` (hole cut from every `add` shape it overlaps) |
 | `name` | Short human label, shown in the feature list and used by voice ("the base plate") |
 

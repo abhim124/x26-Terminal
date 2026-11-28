@@ -30,6 +30,7 @@ const CREATE_DEFAULTS: Record<ShapeType, { dims: object; position: [number, numb
   cylinder: { dims: { radius: 20, height: 60 }, position: [0, 30, 0] },
   sphere: { dims: { radius: 25 }, position: [0, 25, 0] },
   cone: { dims: { radius: 25, height: 60 }, position: [0, 30, 0] },
+  pyramid: { dims: { x: 60, y: 50, z: 40 }, position: [0, 25, 0] },
 };
 
 export default function Home() {

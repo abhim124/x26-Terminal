@@ -2,7 +2,7 @@ import { getServerSupabase } from "@/lib/supabase";
 
 // Scene format and rules: see CLAUDE.md. Server-only (uses the secret key).
 
-export type ShapeType = "box" | "cylinder" | "sphere" | "cone";
+export type ShapeType = "box" | "cylinder" | "sphere" | "cone" | "pyramid";
 export type ShapeOp = "add" | "subtract";
 export type Vec3 = [number, number, number];
 
@@ -28,7 +28,7 @@ export class ValidationError extends Error {}
 export class NotFoundError extends Error {}
 
 const SCENE_ROW_ID = 1;
-const SHAPE_TYPES: ShapeType[] = ["box", "cylinder", "sphere", "cone"];
+const SHAPE_TYPES: ShapeType[] = ["box", "cylinder", "sphere", "cone", "pyramid"];
 const OPS: ShapeOp[] = ["add", "subtract"];
 const DEFAULT_COLOR = "#9ca3af";
 const DIM_KEYS: Record<ShapeType, string[]> = {
@@ -36,6 +36,7 @@ const DIM_KEYS: Record<ShapeType, string[]> = {
   cylinder: ["radius", "height"],
   cone: ["radius", "height"],
   sphere: ["radius"],
+  pyramid: ["x", "y", "z"],
 };
 
 // ---------- persistence ----------
@@ -118,7 +119,7 @@ function parseColor(value: unknown): string {
 
 /** Height of the shape along Y, used to rest a new shape on the grid by default. */
 export function shapeHeight(type: ShapeType, dims: Dims): number {
-  if (type === "box") return (dims as BoxDims).y;
+  if (type === "box" || type === "pyramid") return (dims as BoxDims).y;
   if (type === "sphere") return (dims as SphereDims).radius * 2;
   return (dims as RoundDims).height;
 }

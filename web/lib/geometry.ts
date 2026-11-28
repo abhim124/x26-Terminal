@@ -4,13 +4,15 @@
 
 import * as THREE from "three";
 
-export type ShapeType = "box" | "cylinder" | "sphere" | "cone";
+export type ShapeType = "box" | "cylinder" | "sphere" | "cone" | "pyramid";
 
 export type BoxDims = { x: number; y: number; z: number };
 export type CylinderDims = { radius: number; height: number };
 export type ConeDims = { radius: number; height: number };
 export type SphereDims = { radius: number };
-export type ShapeDims = BoxDims | CylinderDims | ConeDims | SphereDims;
+/** Rectangular base x by z, height y, apex up. */
+export type PyramidDims = { x: number; y: number; z: number };
+export type ShapeDims = BoxDims | CylinderDims | ConeDims | SphereDims | PyramidDims;
 
 export type Vec3 = [number, number, number];
 
@@ -165,6 +167,7 @@ export const SHAPE_TYPE_LABEL: Record<ShapeType, string> = {
   cylinder: "Cylinder",
   sphere: "Sphere",
   cone: "Cone",
+  pyramid: "Pyramid",
 };
 
 /** Build the Three.js geometry for one shape. Never throws on bad dims. */
@@ -181,6 +184,15 @@ export function createShapeGeometry(shape: Shape): THREE.BufferGeometry {
       return new THREE.ConeGeometry(safeDim(d.radius), safeDim(d.height), SEGMENTS);
     case "sphere":
       return new THREE.SphereGeometry(safeDim(d.radius), SEGMENTS, 32);
+    case "pyramid": {
+      // A 4-sided cone is a square pyramid rotated 45°; turn it square-on, then stretch to x by z.
+      // Radius √½ with 4 segments gives a unit-side base; height 1 spans -0.5..0.5 like the other shapes.
+      const g = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1);
+      g.rotateY(Math.PI / 4);
+      g.scale(safeDim(d.x), safeDim(d.y), safeDim(d.z));
+      g.computeVertexNormals();
+      return g;
+    }
     case "box":
     default:
       return new THREE.BoxGeometry(safeDim(d.x), safeDim(d.y), safeDim(d.z));

@@ -14,7 +14,7 @@ const EXPORT_TIMEOUT_MS = 60000; // export makes several Onshape calls server-si
 
 // ---------- types (mirror CLAUDE.md) ----------
 
-type ShapeType = "box" | "cylinder" | "sphere" | "cone";
+type ShapeType = "box" | "cylinder" | "sphere" | "cone" | "pyramid";
 type Vec3 = [number, number, number];
 type Dims = { x?: number; y?: number; z?: number; radius?: number; height?: number };
 type Shape = {
@@ -77,8 +77,9 @@ function shapeType(v: unknown): ShapeType {
     cylinder: "cylinder", rod: "cylinder", disc: "cylinder", disk: "cylinder",
     sphere: "sphere", ball: "sphere",
     cone: "cone",
+    pyramid: "pyramid", "square pyramid": "pyramid", "rectangular pyramid": "pyramid", "rectangle pyramid": "pyramid",
   };
-  if (!t || !map[t]) throw new ToolError("Type must be box, cylinder, sphere or cone.");
+  if (!t || !map[t]) throw new ToolError("Type must be box, cylinder, sphere, cone or pyramid.");
   return map[t];
 }
 
@@ -89,7 +90,7 @@ function buildDims(type: ShapeType, a: Args, current?: Dims): Dims {
   const depth = num(a.depth, "depth");
   const radius = num(a.radius, "radius");
   let dims: Dims;
-  if (type === "box") dims = { x: width ?? current?.x, y: height ?? current?.y, z: depth ?? current?.z };
+  if (type === "box" || type === "pyramid") dims = { x: width ?? current?.x, y: height ?? current?.y, z: depth ?? current?.z };
   else if (type === "sphere") dims = { radius: radius ?? current?.radius };
   else dims = { radius: radius ?? current?.radius, height: height ?? current?.height };
 
@@ -123,7 +124,7 @@ function resolveShape(scene: Scene, ref: unknown): Shape {
   if (byName.length) return newest(byName);
 
   const wantsHole = /\bhole\b/.test(q);
-  const typeWord = (["box", "cylinder", "sphere", "cone"] as ShapeType[]).find((t) => q.includes(t));
+  const typeWord = (["box", "cylinder", "sphere", "cone", "pyramid"] as ShapeType[]).find((t) => q.includes(t));
   if (typeWord) {
     const ofType = shapes.filter((s) => s.type === typeWord);
     const preferred = ofType.filter((s) => (wantsHole ? s.op === "subtract" : s.op === "add"));
@@ -146,6 +147,7 @@ const round = (n: number) => Math.round(n * 10) / 10;
 function sizeText(s: Shape): string {
   const d = s.dims;
   if (s.type === "box") return `${round(d.x!)} × ${round(d.y!)} × ${round(d.z!)} mm`;
+  if (s.type === "pyramid") return `${round(d.x!)} × ${round(d.z!)} mm base, ${round(d.y!)} mm tall`;
   if (s.type === "sphere") return `radius ${round(d.radius!)} mm`;
   return `radius ${round(d.radius!)} mm, height ${round(d.height!)} mm`;
 }
@@ -164,7 +166,7 @@ function summarise(s: Shape) {
 }
 
 function shapeHeightOf(type: ShapeType, d: Dims): number {
-  if (type === "box") return d.y!;
+  if (type === "box" || type === "pyramid") return d.y!;
   if (type === "sphere") return d.radius! * 2;
   return d.height!;
 }
@@ -172,7 +174,7 @@ function shapeHeightOf(type: ShapeType, d: Dims): number {
 /** Half-size of a shape along each axis (rotation ignored; good enough to size through-holes). */
 function halfExtents(s: Shape): Vec3 {
   const d = s.dims;
-  if (s.type === "box") return [d.x! / 2, d.y! / 2, d.z! / 2];
+  if (s.type === "box" || s.type === "pyramid") return [d.x! / 2, d.y! / 2, d.z! / 2];
   if (s.type === "sphere") return [d.radius!, d.radius!, d.radius!];
   return [d.radius!, d.height! / 2, d.radius!];
 }
