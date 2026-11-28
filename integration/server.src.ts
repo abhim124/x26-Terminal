@@ -174,6 +174,17 @@ function summarise(s: Shape) {
   };
 }
 
+/** Solid volume of one shape in mm³ (holes not subtracted). */
+function shapeVolume(type: ShapeType, d: Dims): number {
+  switch (type) {
+    case "box": return d.x! * d.y! * d.z!;
+    case "pyramid": return (d.x! * d.y! * d.z!) / 3;
+    case "cylinder": return Math.PI * d.radius! ** 2 * d.height!;
+    case "cone": return (Math.PI * d.radius! ** 2 * d.height!) / 3;
+    case "sphere": return (4 / 3) * Math.PI * d.radius! ** 3;
+  }
+}
+
 function shapeHeightOf(type: ShapeType, d: Dims): number {
   if (type === "box" || type === "pyramid") return d.y!;
   if (type === "sphere") return d.radius! * 2;
@@ -245,6 +256,11 @@ function cardFor(tool: string, r: Result): Glance {
       ["File", String(r.file ?? "").replace(/^.*[\\/](Forge[\\/])/, "~/$1")],
       total(r.total_shapes as number ?? 0),
     ]);
+  }
+  if (tool === "weigh_model" && r.weights) {
+    const w = r.weights as Record<string, { grams: number; label: string }>;
+    const fmt = (g: number) => (g >= 1000 ? `${round(g / 1000)} kg` : `${Math.round(g)} g`);
+    return card("Weight", [["Volume", `${r.volume_cm3} cm³`], ...Object.values(w).slice(0, 4).map((x): [string, string] => [x.label, fmt(x.grams)])]);
   }
   if (tool === "export_model" && typeof r.url === "string") {
     return card(r.fallback ? "Code in Onshape" : "In Onshape", [
@@ -410,7 +426,28 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
       if (target.type === "sphere" && key === "add_height") { sized.radius = d.radius! + delta / 2; continue; }
       sized[field] = current + delta;
     }
+    // "Half the surface area": scale the footprint (box/pyramid: X and Z by √f; cylinder/cone: radius by √f).
+    const areaScale = num(a.area_scale, "area_scale");
+    if (areaScale !== undefined) {
+      if (areaScale <= 0) throw new ToolError("area_scale must be more than 0 (0.5 = half the footprint).");
+      const k = Math.sqrt(areaScale);
+      if (boxy) { sized.width = d.x! * k; sized.depth = d.z! * k; }
+      else if (target.type === "cylinder" || target.type === "cone") sized.radius = d.radius! * k;
+      else throw new ToolError("A sphere has no footprint to scale.");
+    }
+    // "…but keep the same weight": keep the volume by solving for the height.
+    let keptNote = "";
+    if (a.keep_weight === true || a.keep_weight === "true") {
+      if (target.type === "sphere") throw new ToolError("A sphere's weight is fixed by its radius; change the radius instead.");
+      if (a.height !== undefined && a.height !== "") throw new ToolError("Give either a new height or keep_weight, not both.");
+      const vol = shapeVolume(target.type, d);
+      const nb = buildDims(target.type, { ...sized, height: shapeHeightOf(target.type, d) }, d);
+      const perHeight = shapeVolume(target.type, { ...nb, y: 1, height: 1 });
+      sized.height = vol / perHeight;
+      keptNote = ` Same volume (${round(vol / 1000)} cm³), so the same weight.`;
+    }
     if ([sized.width, sized.height, sized.depth, sized.radius].some((v) => v !== undefined && v !== "")) {
+      for (const f of ["width", "height", "depth", "radius"]) if (typeof sized[f] === "number") sized[f] = round(sized[f] as number);
       patch.dims = buildDims(target.type, sized, target.dims);
     }
 
@@ -457,7 +494,7 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
 
     const updated = await api<Shape>("PATCH", `/api/shapes/${encodeURIComponent(target.id)}`, patch);
     return {
-      message: `Updated ${updated.name}${placedWhere}: now ${sizeText(updated)} at (${updated.position.map(round).join(", ")}) mm.`,
+      message: `Updated ${updated.name}${placedWhere}: now ${sizeText(updated)} at (${updated.position.map(round).join(", ")}) mm.${keptNote}`,
       shape: summarise(updated),
       changed: Object.keys(patch),
       total_shapes: scene.shapes.length,
@@ -721,6 +758,27 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
       fallback: !!r.fallback,
       opened,
       total_shapes: n,
+    };
+  },
+
+  async weigh_model(a) {
+    const r = await api<{ volume_cm3: number; weights_g: Record<string, number>; materials: Record<string, { label: string; density: number }>; pieces: Array<{ name: string; volume_cm3: number }> }>(
+      "GET", "/api/model/mass", undefined, 20_000,
+    );
+    const aliases: Record<string, string> = { aluminium: "aluminum", al: "aluminum", alu: "aluminum", "stainless steel": "stainless", ti: "titanium", plastic: "pla" };
+    const asked = (Array.isArray(a.materials) ? a.materials : str(a.material) ? [a.material] : ["aluminum", "steel"])
+      .map((m) => String(m).toLowerCase().trim())
+      .map((m) => aliases[m] ?? m);
+    const unknown = asked.filter((m) => !(m in r.weights_g));
+    if (unknown.length) throw new ToolError(`I don't have a density for ${unknown.join(", ")}. I know ${Object.keys(r.weights_g).join(", ")}.`);
+    const fmt = (g: number) => (g >= 1000 ? `${round(g / 1000)} kg` : `${Math.round(g)} g`);
+    const parts = asked.map((m) => `${r.materials[m]!.label}: ${fmt(r.weights_g[m]!)}`);
+    return {
+      message: `The model is ${r.volume_cm3} cm³ of material (holes subtracted). ${parts.join("; ")}.`,
+      volume_cm3: r.volume_cm3,
+      weights: Object.fromEntries(asked.map((m) => [m, { grams: r.weights_g[m], label: r.materials[m]!.label }])),
+      pieces: r.pieces,
+      total_shapes: r.pieces.length,
     };
   },
 
