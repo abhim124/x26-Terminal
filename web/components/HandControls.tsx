@@ -5,13 +5,15 @@
 // Editing (Viewer.tsx listens):
 //   hand-cursor  { visible, x, y, pinching, grabbing }  smoothed cursor, 0..1 of the viewport
 //   hand-pick    { x, y, hit }   at the start of a pinch. The viewer writes hit back
-//                                ("handle" | "body" | null) synchronously and starts a drag.
+//                                synchronously: "handle" | "body" (drag starts), "select"
+//                                (shape selected, nothing moves) or null (empty space).
 //   hand-drag    { x, y }        every frame while a grab is held
 //   hand-release {}              when that pinch ends. The viewer saves the new size via the API.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HandLandmarker } from "@mediapipe/tasks-vision";
 import {
+  aimPoint,
   averagePoints,
   cursorFromPoint,
   distance,
@@ -24,6 +26,7 @@ import {
   oneEuro,
   pinchPoint,
   pushWindow,
+  ROTATE_START_DIST,
   rotateDelta,
   SMOOTH_FRAMES,
   updatePinch,
@@ -52,7 +55,8 @@ type Status =
   | "rotating"
   | "zooming"
   | "stretching"
-  | "scaling";
+  | "scaling"
+  | "selected";
 
 const STATUS_LABEL: Record<Status, string> = {
   loading: "Starting camera…",
@@ -61,8 +65,9 @@ const STATUS_LABEL: Record<Status, string> = {
   tracking: "Tracking",
   rotating: "Rotating",
   zooming: "Zooming",
-  stretching: "Stretching",
-  scaling: "Resizing · move up / down",
+  stretching: "Stretching side",
+  scaling: "Resizing shape · move up / down",
+  selected: "Selected · pinch a dot or the shape",
   off: "Hands off",
 };
 
@@ -76,7 +81,7 @@ type Track = {
   point: Point | null; // pinch point this frame, null while missing
 };
 
-type PickHit = "handle" | "body" | null;
+type PickHit = "handle" | "body" | "select" | null;
 
 export default function HandControls() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -117,6 +122,8 @@ export default function HandControls() {
     // Rotate
     let rotateId: number | null = null;
     let rotateGap = false; // true after the rotating hand was briefly lost
+    let rotateArmed = false; // pinch has moved far enough to count as a camera drag
+    let pinchStart: Point | null = null; // aim point where the current pinch began
     let trail: Point[] = [];
     let lastSmoothed: Point | null = null;
     // Zoom
@@ -152,6 +159,8 @@ export default function HandControls() {
     const resetRotate = () => {
       rotateId = null;
       rotateGap = false;
+      rotateArmed = false;
+      pinchStart = null;
       trail = [];
       lastSmoothed = null;
     };
@@ -324,7 +333,7 @@ export default function HandControls() {
         t.pinch = t.age >= NEW_HAND_FRAMES ? updatePinch(t.pinch, ratio) : NO_PINCH;
         t.wrist = wrists[i];
         t.missing = 0;
-        t.point = pinchPoint(hand);
+        t.point = aimPoint(hand); // knuckle: steady while the fingers close
         seen.add(t);
         return t.pinch.pinching;
       });
@@ -363,20 +372,22 @@ export default function HandControls() {
           if (grabTrack.point && cursor) {
             window.dispatchEvent(new CustomEvent("hand-drag", { detail: { x: cursor.x, y: cursor.y } }));
           }
-          editStatus = grabKind === "handle" ? "stretching" : "scaling";
+          editStatus =
+            grabKind === "handle" ? "stretching" : grabKind === "body" ? "scaling" : "selected";
         }
       } else if (pinching.length === 1) {
         const t = pinching[0];
         if (rotateId !== t.id) {
           resetRotate(); // new pinch or a different hand: no jump
           rotateId = t.id;
+          pinchStart = t.point;
           // Pinch started: on a handle or shape -> grab it; on empty space -> rotate the camera.
           if (HAND_EDIT && cursor && cursorId === t.id) {
             const hit = pick(cursor);
             if (hit) {
               grabId = t.id;
               grabKind = hit;
-              editStatus = hit === "handle" ? "stretching" : "scaling";
+              editStatus = hit === "handle" ? "stretching" : hit === "body" ? "scaling" : "selected";
             }
           }
         }
@@ -389,7 +400,16 @@ export default function HandControls() {
             rotateGap = false;
           }
           if (!t.point) rotateGap = true;
-          if (t.point) {
+          // Don't rotate until the pinch actually moves (no wobble while pinching in place).
+          if (t.point && !rotateArmed) {
+            if (!pinchStart) pinchStart = t.point;
+            if (distance(t.point, pinchStart) > ROTATE_START_DIST) {
+              rotateArmed = true;
+              trail = [];
+              lastSmoothed = null;
+            }
+          }
+          if (t.point && rotateArmed) {
             trail = pushWindow(trail, t.point, SMOOTH_FRAMES);
             const smoothed = averagePoints(trail);
             if (lastSmoothed) {
@@ -516,7 +536,7 @@ export default function HandControls() {
     transform: "scaleX(-1)", // mirror for display only; maths uses raw coords
   };
 
-  const editing = status === "stretching" || status === "scaling";
+  const editing = status === "stretching" || status === "scaling" || status === "selected";
 
   return (
     <div

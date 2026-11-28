@@ -414,6 +414,7 @@ function HandleEditor({
 
   const selected = shapes.find((sh) => sh.id === selectedId) ?? null;
   const [hoverKey, setHoverKey] = useState<HandleKey | null>(null);
+  const [activeKey, setActiveKey] = useState<HandleKey | null>(null); // handle being dragged
   const [live, setLive] = useState<{ id: string; shape: Shape } | null>(null);
   const drag = useRef<Drag | null>(null);
 
@@ -424,7 +425,8 @@ function HandleEditor({
     [shown],
   );
   const handles = shown ? handlesFor(shown) : [];
-  const handleSize = shown ? clamp(boundingRadius(shown) * 0.08, 3, 10) : 4;
+  // Small at rest; they grow when the cursor is near and while you drag one.
+  const handleSize = shown ? clamp(boundingRadius(shown) * 0.045, 1.8, 5) : 2.5;
 
   // Latest values for the event handlers (they're registered once).
   const latest = useRef({ shapes, selected, handles, rot, size, onSelect });
@@ -503,6 +505,8 @@ function HandleEditor({
         dirPx,
         live: { dims: dimsOf(shape), position: toVec3(shape.position) },
       };
+      setActiveKey(handle?.key ?? null);
+      setHoverKey(null);
       if (readoutRef.current) {
         readoutRef.current.textContent = dimsText(shape, dimsOf(shape));
         readoutRef.current.style.display = "block";
@@ -526,6 +530,7 @@ function HandleEditor({
     const end = async () => {
       const dr = drag.current;
       drag.current = null;
+      setActiveKey(null);
       if (readoutRef.current) readoutRef.current.style.display = "none";
       if (!dr) return;
       const before = dimsOf(dr.shape);
@@ -570,7 +575,7 @@ function HandleEditor({
     };
 
     const onPick = (e: Event) => {
-      const d = (e as CustomEvent<{ x: number; y: number; hit: "handle" | "body" | null }>).detail;
+      const d = (e as CustomEvent<{ x: number; y: number; hit: "handle" | "body" | "select" | null }>).detail;
       if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return;
       const px = fracToPx(d.x, d.y);
       const { selected, onSelect } = latest.current;
@@ -581,7 +586,8 @@ function HandleEditor({
         d.hit = "handle";
         return;
       }
-      // 2. A shape under the cursor: select it and resize the whole thing.
+      // 2. A shape under the cursor. Not selected yet -> just select it (nothing moves).
+      //    Already selected -> pinching its body resizes the whole shape.
       ndc.set(d.x * 2 - 1, -(d.y * 2 - 1));
       camera.updateMatrixWorld();
       ray.setFromCamera(ndc, camera);
@@ -592,10 +598,12 @@ function HandleEditor({
       const hit = ray.intersectObjects(meshes, false)[0];
       const id = (hit?.object.userData.shapeId as string | undefined) ?? null;
       const shape = id ? latest.current.shapes.find((sh) => sh.id === id) : undefined;
-      if (shape) {
-        onSelect?.(shape.id);
+      if (shape && selected && shape.id === selected.id) {
         begin(px, shape, null);
         d.hit = "body";
+      } else if (shape) {
+        onSelect?.(shape.id);
+        d.hit = "select";
       }
     };
 
@@ -652,14 +660,23 @@ function HandleEditor({
       {handles.map((h) => {
         const p = h.local.clone().applyEuler(rot).add(new THREE.Vector3(...toVec3(shown.position)));
         const hot = hoverKey === h.key;
+        const active = activeKey === h.key;
+        const dimmed = activeKey !== null && !active; // other handles step back while dragging
         return (
-          <mesh key={h.key} position={p} renderOrder={10} scale={hot ? 1.6 : 1}>
+          <mesh key={h.key} position={p} renderOrder={10} scale={active ? 2.6 : hot ? 2 : 1}>
             <sphereGeometry args={[handleSize, 20, 14]} />
-            <meshBasicMaterial color={hot ? "#ffffff" : look.accent} depthTest={false} transparent opacity={0.95} />
-            <mesh scale={1.35} renderOrder={9}>
-              <sphereGeometry args={[handleSize, 20, 14]} />
-              <meshBasicMaterial color={look.accent} depthTest={false} transparent opacity={hot ? 0.5 : 0.25} />
-            </mesh>
+            <meshBasicMaterial
+              color={hot || active ? "#ffffff" : look.accent}
+              depthTest={false}
+              transparent
+              opacity={dimmed ? 0.3 : 0.95}
+            />
+            {(hot || active) && (
+              <mesh scale={1.5} renderOrder={9}>
+                <sphereGeometry args={[handleSize, 20, 14]} />
+                <meshBasicMaterial color={look.accent} depthTest={false} transparent opacity={active ? 0.55 : 0.4} />
+              </mesh>
+            )}
           </mesh>
         );
       })}
