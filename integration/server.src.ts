@@ -5,7 +5,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import manifest from "./voiceos.integration.json" with { type: "json" };
 
 const API_URL = (process.env.FORGE_API_URL ?? "https://web-roan-ten-19.vercel.app").replace(/\/$/, "");
@@ -230,8 +230,15 @@ function cardFor(tool: string, r: Result): Glance {
   const shape = (r.shape ?? r.removed ?? r.deleted) as ReturnType<typeof summarise> | undefined;
   const status: Record<string, string> = {
     add_shape: "Added", modify_shape: "Updated", delete_shape: "Deleted", cut_hole: "Hole cut",
-    undo: "Undone", get_scene: "Model", reset_scene: "Cleared", export_model: "In Onshape",
+    undo: "Undone", get_scene: "Model", reset_scene: "Cleared", export_model: "In Onshape", print_model: "To printer",
   };
+  if (tool === "print_model" && typeof r.slicer === "string") {
+    return card(r.opened ? `In ${r.slicer}` : "Couldn't open", [
+      ["Slicer", r.opened ? `${r.slicer} opened with the model` : `${r.slicer} didn't open`],
+      ["Next", r.opened ? "Slice, then Print" : "Download the 3MF from Forge's Print menu"],
+      total(r.total_shapes as number ?? 0),
+    ]);
+  }
   if (tool === "export_model" && typeof r.url === "string") {
     return card(r.fallback ? "Code in Onshape" : "In Onshape", [
       ["Onshape", r.opened ? "Opened in your browser" : "Open the link below"],
@@ -491,6 +498,61 @@ const handlers: Record<string, (a: Args) => Promise<Result>> = {
         .map((s) => `${s.name} (${s.id}, ${s.op === "subtract" ? "hole" : s.type}, ${sizeText(s)})`)
         .join("; ")}.`,
       shapes: scene.shapes.map(summarise),
+      total_shapes: scene.shapes.length,
+    };
+  },
+
+  async print_model(a) {
+    // Open the current model in a slicer on THIS machine (the demo Mac), ready to slice and print.
+    // Slicing and pressing Print happen in the slicer: there is no sliced G-code to send to the printer yet.
+    const which = (str(a.slicer)?.toLowerCase() ?? "bambu").includes("orca") ? "orca" : "bambu";
+    const name = which === "orca" ? "OrcaSlicer" : "Bambu Studio";
+
+    const scene = await getScene();
+    const solids = scene.shapes.filter((s) => s.op === "add").length;
+    if (!solids) throw new ToolError("The model is empty: build something before printing it.");
+
+    // Make sure the print file builds before handing its link to the slicer (it downloads it from Forge).
+    const fileUrl = `${API_URL}/api/print/forge-model.3mf`;
+    try {
+      const res = await fetch(fileUrl, { signal: AbortSignal.timeout(20000) });
+      if (!res.ok) throw new Error(String(res.status));
+      await res.arrayBuffer();
+    } catch {
+      throw new ToolError("Forge couldn't build the print file. Try again in a moment.");
+    }
+
+    const enc = encodeURIComponent(fileUrl);
+    // Bambu Studio registers bambustudioopen:// on macOS and bambustudio://open?file= elsewhere.
+    const link =
+      which === "orca"
+        ? `orcaslicer://open?file=${enc}`
+        : process.platform === "darwin"
+          ? `bambustudioopen://${enc}`
+          : `bambustudio://open?file=${enc}`;
+
+    let opened = false;
+    try {
+      if (process.platform === "darwin") {
+        // `open` exits non-zero when no app handles the link, so we can tell if the slicer is installed.
+        opened = spawnSync("open", [link], { timeout: 8000 }).status === 0;
+      } else {
+        const cmd = process.platform === "win32" ? "explorer" : "xdg-open";
+        const child = spawn(cmd, [link], { detached: true, stdio: "ignore" });
+        child.on("error", () => {}); // a missing opener must never crash the MCP server
+        child.unref();
+        opened = true;
+      }
+    } catch {
+      opened = false;
+    }
+    return {
+      message: opened
+        ? `Opened the model in ${name}: ${solids} solid${solids === 1 ? "" : "s"} with the holes cut, on the build plate. Check the plate, then press Slice and Print in ${name}.`
+        : `${name} didn't open: it may not be installed on this computer. Use Print, then Download 3MF in Forge and open the file in your slicer.`,
+      slicer: name,
+      opened,
+      link,
       total_shapes: scene.shapes.length,
     };
   },

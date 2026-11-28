@@ -177,11 +177,33 @@
           "Export the model",
           "Send the model to Onshape",
           "Put it in Onshape",
-          "I'm done, export it"
+          "I'm done, send it to Onshape"
         ]
       },
       "response": {
         "en": "Sending it to Onshape."
+      }
+    },
+    {
+      "name": "print_in_bambu",
+      "tool": "print_model",
+      "description": "The user wants to 3D print the Forge model: open it in Bambu Studio (Bambu Lab) to slice and print. Do NOT match printing documents, photos or pages.",
+      "utterances": {
+        "en": [
+          "Print it",
+          "3D print it",
+          "Send it to the printer",
+          "Send it to Bambu",
+          "Open it in Bambu Studio",
+          "Export it to Bambu Lab",
+          "I'm done, print it"
+        ]
+      },
+      "fixedArgs": {
+        "slicer": "bambu"
+      },
+      "response": {
+        "en": "Opening it in Bambu Studio."
       }
     }
   ],
@@ -747,10 +769,26 @@
     {
       "name": "export_model",
       "title": "Export to Onshape",
-      "description": "Export the 3D model to Onshape. Use when the user says export, send it to Onshape, open it in Onshape, or that they're done or finished prototyping. Rebuilds every shape as real CAD solids with the holes cut, in a new Onshape document, and opens it in the browser.",
+      "description": "Export the 3D model to Onshape. Use when the user says export, send it to Onshape, open it in Onshape, or that they're done prototyping and want it in Onshape. NOT for 3D printing: if the user mentions printing, a 3D printer, Bambu or a slicer, use print_model instead. Rebuilds every shape as real CAD solids with the holes cut, in a new Onshape document, and opens it in the browser.",
       "inputSchema": {
         "type": "object",
         "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "print_model",
+      "title": "3D print",
+      "description": "Send the 3D model to the 3D printer: opens it in Bambu Studio (Bambu Lab printers) or OrcaSlicer, holes cut and on the build plate, ready to slice and print. Use when the user says print it, 3D print, send it to the printer, export it to Bambu or Bambu Lab, open it in Bambu Studio or Orca, or that they're done prototyping and want to print. The user still presses Slice and Print in the slicer; say so.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slicer": {
+            "type": "string",
+            "enum": ["bambu", "orca"],
+            "description": "bambu (Bambu Studio, the default) or orca (OrcaSlicer)."
+          }
+        },
         "required": []
       }
     }

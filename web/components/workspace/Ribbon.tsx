@@ -12,8 +12,12 @@ import type { Tokens } from "./theme";
 // site's public /api/print route, so this works on the deployed site (not on localhost).
 const PRINT_FILE_3MF = "/api/print/forge-model.3mf";
 const PRINT_FILE_STL = "/api/print/forge-model.stl";
-const slicerLink = (scheme: string, path: string) =>
-  `${scheme}://open?file=${encodeURIComponent(`${window.location.origin}${path}`)}`;
+const slicerLink = (scheme: string, path: string) => {
+  const file = encodeURIComponent(`${window.location.origin}${path}`);
+  // Bambu Studio registers bambustudioopen:// on macOS and bambustudio://open?file= on Windows/Linux.
+  if (scheme === "bambustudio" && /Mac/i.test(navigator.userAgent)) return `bambustudioopen://${file}`;
+  return `${scheme}://open?file=${file}`;
+};
 
 function PrintMenu({ t, button }: { t: Tokens; button: CSSProperties }) {
   const [open, setOpen] = useState(false);
