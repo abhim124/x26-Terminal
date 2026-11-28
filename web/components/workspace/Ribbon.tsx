@@ -3,10 +3,89 @@
 // Fusion-style ribbon: SOLID tab with CREATE and MODIFY groups.
 // Buttons call back into page.tsx, which talks to the API.
 
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { SHAPE_TYPE_LABEL, type ShapeType } from "@/lib/geometry";
-import { ExportIcon, ShapeIcon, TrashIcon, UndoIcon } from "./icons";
+import { ExportIcon, PrintIcon, ShapeIcon, TrashIcon, UndoIcon } from "./icons";
 import type { Tokens } from "./theme";
+
+// "Print": open the model straight in a slicer, or download it. The slicer fetches the file from this
+// site's public /api/print route, so this works on the deployed site (not on localhost).
+const PRINT_FILE_3MF = "/api/print/forge-model.3mf";
+const PRINT_FILE_STL = "/api/print/forge-model.stl";
+const slicerLink = (scheme: string, path: string) =>
+  `${scheme}://open?file=${encodeURIComponent(`${window.location.origin}${path}`)}`;
+
+function PrintMenu({ t, button }: { t: Tokens; button: CSSProperties }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [open]);
+
+  const go = (href: string) => {
+    setOpen(false);
+    window.location.href = href; // custom schemes hand off to the slicer; /api links download
+  };
+  const item: CSSProperties = {
+    display: "block",
+    width: "100%",
+    textAlign: "left",
+    padding: "8px 12px",
+    border: "none",
+    background: "transparent",
+    color: t.text,
+    fontSize: 13,
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+  };
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <button style={button} onClick={() => setOpen((v) => !v)} title="3D print: open in a slicer or download">
+        <span style={{ color: t.accent, display: "flex" }}>
+          <PrintIcon />
+        </span>
+        Print ▾
+      </button>
+      {open && (
+        <div
+          role="menu"
+          style={{
+            position: "absolute",
+            top: "100%",
+            left: 0,
+            marginTop: 4,
+            zIndex: 20,
+            minWidth: 210,
+            padding: 4,
+            borderRadius: 8,
+            border: `1px solid ${t.border}`,
+            background: t.appBar,
+            boxShadow: "0 6px 20px rgba(0,0,0,0.18)",
+          }}
+        >
+          <button role="menuitem" style={item} onClick={() => go(slicerLink("bambustudio", PRINT_FILE_3MF))}>
+            Open in Bambu Studio
+          </button>
+          <button role="menuitem" style={item} onClick={() => go(slicerLink("orcaslicer", PRINT_FILE_3MF))}>
+            Open in OrcaSlicer
+          </button>
+          <div style={{ height: 1, background: t.border, margin: "4px 0" }} />
+          <button role="menuitem" style={item} onClick={() => go(PRINT_FILE_3MF)}>
+            Download 3MF
+          </button>
+          <button role="menuitem" style={item} onClick={() => go(PRINT_FILE_STL)}>
+            Download STL
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const CREATE_TYPES: ShapeType[] = ["box", "cylinder", "sphere", "cone"];
 
@@ -115,6 +194,7 @@ export default function Ribbon({
             </span>
             {exporting ? "Sending…" : "Onshape"}
           </button>
+          <PrintMenu t={t} button={button} />
         </Group>
       </div>
     </div>
