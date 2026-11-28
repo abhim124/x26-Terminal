@@ -94,18 +94,60 @@ export function decodeFs(v: unknown): unknown {
 }
 
 /** Read the values the "Forge model" feature reported on its last regeneration. */
+// Reads the Forge model feature's values, plus how far each tagged solid has been moved by later
+// features (Transform etc.): its centre now minus its centre at the end of the Forge feature.
+const READ_SCRIPT = `function(context is Context, queries is map) {
+  var moves = {};
+  for (var b in evaluateQuery(context, qBodyType(qEverything(EntityType.BODY), BodyType.SOLID))) {
+    for (var a in getAttributes(context, { "entities" : b })) {
+      if (a is map && a.forgeId is string && a.c is array && moves[a.forgeId] == undefined) {
+        var bb = evBox3d(context, { "topology" : b, "tight" : true });
+        var c = (bb.minCorner + bb.maxCorner) / 2;
+        moves[a.forgeId] = [c[0] / millimeter - a.c[0], c[1] / millimeter - a.c[1], c[2] / millimeter - a.c[2]];
+      }
+    }
+  }
+  return { "forge" : getVariable(context, "forge"), "moves" : moves };
+}`;
+
+type Vec = [number, number, number];
+const round = (x: number) => (Math.abs(x) < 1e-3 ? 0 : Math.round(x * 1e4) / 1e4);
+
+/** Rough bounding radius from the part values (mm), to tell which solid a hole belongs to. */
+function radiusOf(v: OnshapePartValues): number {
+  if (v.x !== undefined) return Math.hypot(v.x, v.y ?? 0, v.z ?? 0) / 2;
+  if (v.h !== undefined) return Math.hypot(v.r ?? 0, v.h / 2);
+  return v.r ?? 0;
+}
+
 export async function readOnshapeValues(link: OnshapeLink): Promise<Record<string, OnshapePartValues>> {
-  const res = await call<{ result?: unknown }>(
-    "read values",
-    "POST",
-    `/partstudios/d/${link.did}/w/${link.wid}/e/${link.psid}/featurescript`,
-    // `queries` must be a map (Onshape rejects an array here with a 400).
-    { script: 'function(context is Context, queries is map) { return getVariable(context, "forge"); }', queries: {} },
-  );
-  const decoded = decodeFs(res.result);
-  if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) return {};
+  const evaluate = async (script: string) =>
+    decodeFs(
+      (
+        await call<{ result?: unknown }>(
+          "read values",
+          "POST",
+          `/partstudios/d/${link.did}/w/${link.wid}/e/${link.psid}/featurescript`,
+          // `queries` must be a map (Onshape rejects an array here with a 400).
+          { script, queries: {} },
+        )
+      ).result,
+    );
+  let decoded: { forge?: unknown; moves?: unknown } | undefined;
+  try {
+    decoded = (await evaluate(READ_SCRIPT)) as typeof decoded;
+  } catch {
+    decoded = undefined;
+  }
+  // Safety net: if the move-tracking read fails, fall back to the plain values read (sizes and
+  // positions from the feature dialog still sync).
+  if (!decoded?.forge || typeof decoded.forge !== "object") {
+    decoded = { forge: await evaluate('function(context is Context, queries is map) { return getVariable(context, "forge"); }') };
+  }
+  const forge = decoded?.forge;
+  if (!forge || typeof forge !== "object" || Array.isArray(forge)) return {};
   const out: Record<string, OnshapePartValues> = {};
-  for (const [id, raw] of Object.entries(decoded as Record<string, Record<string, unknown>>)) {
+  for (const [id, raw] of Object.entries(forge as Record<string, Record<string, unknown>>)) {
     if (!raw || typeof raw !== "object") continue;
     const num = (k: string) => (typeof raw[k] === "number" && Number.isFinite(raw[k]) ? (raw[k] as number) : undefined);
     out[id] = {
@@ -119,6 +161,35 @@ export async function readOnshapeValues(link: OnshapeLink): Promise<Record<strin
       py: num("py") ?? 0,
       pz: num("pz") ?? 0,
     };
+  }
+
+  // Moves from later features. Solids carry their own tag; holes have no body left (they were cut),
+  // so a hole moves with the solid it overlaps, as long as that's the only solid it overlaps.
+  const moves: Record<string, Vec> = {};
+  const rawMoves = decoded?.moves;
+  if (rawMoves && typeof rawMoves === "object" && !Array.isArray(rawMoves)) {
+    for (const [id, m] of Object.entries(rawMoves as Record<string, unknown>)) {
+      if (Array.isArray(m) && m.length === 3 && m.every((x) => typeof x === "number" && Number.isFinite(x))) {
+        moves[id] = (m as number[]).map(round) as Vec;
+      }
+    }
+  }
+  const solidIds = Object.keys(moves).filter((id) => out[id]);
+  const delta: Record<string, Vec> = {};
+  for (const id of solidIds) if (moves[id].some((x) => x !== 0)) delta[id] = moves[id];
+  for (const [id, v] of Object.entries(out)) {
+    if (id in moves || !v.on) continue; // a solid, or switched off
+    const touching = solidIds.filter((sid) => {
+      const s = out[sid];
+      return Math.hypot(v.px - s.px, v.py - s.py, v.pz - s.pz) < radiusOf(v) + radiusOf(s);
+    });
+    if (touching.length === 1 && delta[touching[0]]) delta[id] = delta[touching[0]];
+  }
+  for (const [id, [dx, dy, dz]] of Object.entries(delta)) {
+    const v = out[id];
+    v.px = round(v.px + dx);
+    v.py = round(v.py + dy);
+    v.pz = round(v.pz + dz);
   }
   return out;
 }
