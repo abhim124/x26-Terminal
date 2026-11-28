@@ -84,6 +84,15 @@ type Track = {
 
 type PickHit = "handle" | "body" | "select" | null;
 
+// On-screen guide under the webcam. The row for the gesture you're doing lights up,
+// so the audience can follow what the hands are doing.
+const GUIDE: { id: string; gesture: string; action: string; active: Status[] }[] = [
+  { id: "rotate", gesture: "Pinch + drag", action: "Rotate view", active: ["rotating"] },
+  { id: "select", gesture: "Pinch a part", action: "Select · then drag to move", active: ["selected", "scaling"] },
+  { id: "stretch", gesture: "Pinch a dot", action: "Stretch that side", active: ["stretching"] },
+  { id: "zoom", gesture: "Two hands", action: "Zoom · move together to pan", active: ["zooming"] },
+];
+
 export default function HandControls() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -610,6 +619,36 @@ export default function HandControls() {
           {enabled ? "Hands: ON" : "Hands: OFF"}
         </button>
       </div>
+      {enabled && status !== "error" && (
+        <div style={{ background: "rgba(17,24,39,0.92)", padding: "6px 8px 7px", display: "grid", gap: 3 }}>
+          {GUIDE.map((g) => {
+            const on = g.active.includes(status);
+            return (
+              <div
+                key={g.id}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  fontSize: 11,
+                  lineHeight: "16px",
+                  padding: "1px 6px",
+                  borderRadius: 4,
+                  color: on ? "#fff" : "rgba(255,255,255,0.62)",
+                  background: on ? (g.id === "stretch" || g.id === "select" ? "#0696d7" : "#16a34a") : "transparent",
+                  transition: "background 120ms, color 120ms",
+                }}
+              >
+                <span style={{ fontWeight: 700, whiteSpace: "nowrap" }}>{g.gesture}</span>
+                <span style={{ textAlign: "right" }}>{g.action}</span>
+              </div>
+            );
+          })}
+          <div style={{ fontSize: 10, color: "rgba(255,255,255,0.45)", textAlign: "center", marginTop: 1 }}>
+            Press H to turn hands off · mouse always works
+          </div>
+        </div>
+      )}
     </div>
   );
 }
