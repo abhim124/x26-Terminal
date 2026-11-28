@@ -1,69 +1,158 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+"use client";
+
+// Forge workspace: layout + UI state. The pieces live in:
+//   components/Viewer.tsx            3D viewport (shapes, ViewCube, hand-rotate/zoom → camera)
+//   components/FeatureList.tsx       left panel: BROWSER tree + PROPERTIES
+//   components/workspace/*           app bar, ribbon, nav bar, timeline, theme, icons, hooks
+//   components/HandControls.tsx      Kizi: webcam + MediaPipe → hand events
+//   lib/geometry.ts                  shape types + Three.js geometry builders
+// Scene data comes from useSceneSync (API + Supabase realtime). Writes go through /api only.
+
+import dynamic from "next/dynamic";
+import { useRef, useState, type CSSProperties } from "react";
+import { SHAPE_TYPE_LABEL, type ShapeType } from "@/lib/geometry";
+import FeatureList from "@/components/FeatureList";
+import HandControls from "@/components/HandControls";
+import AppBar from "@/components/workspace/AppBar";
+import NavBar from "@/components/workspace/NavBar";
+import Ribbon from "@/components/workspace/Ribbon";
+import Timeline from "@/components/workspace/Timeline";
+import { FONT, THEMES, type Theme } from "@/components/workspace/theme";
+import { useHandState } from "@/components/workspace/useHandState";
+import { REFRESH_EVENT, useSceneSync } from "@/components/workspace/useSceneSync";
+
+// WebGL must never be server-rendered.
+const Viewer = dynamic(() => import("@/components/Viewer"), { ssr: false });
+
+// Starting sizes for the ribbon's Create buttons (mm). Voice is the main way in; these are a manual fallback.
+const CREATE_DEFAULTS: Record<ShapeType, { dims: object; position: [number, number, number] }> = {
+  box: { dims: { x: 50, y: 50, z: 50 }, position: [0, 25, 0] },
+  cylinder: { dims: { radius: 20, height: 60 }, position: [0, 30, 0] },
+  sphere: { dims: { radius: 25 }, position: [0, 25, 0] },
+  cone: { dims: { radius: 25, height: 60 }, position: [0, 30, 0] },
+};
 
 export default function Home() {
+  const { scene, status, flashId } = useSceneSync();
+  const handState = useHandState();
+  const [theme, setTheme] = useState<Theme>("light");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [handsOn, setHandsOn] = useState(true);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const t = THEMES[theme];
+  const shapes = scene.shapes;
+  const newestId = shapes.length ? shapes[shapes.length - 1].id : null;
+
+  // ---------- API actions ----------
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 3000);
+  };
+
+  const post = async (url: string, body?: unknown) => {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(err?.error ?? `HTTP ${res.status}`);
+      }
+      window.dispatchEvent(new Event(REFRESH_EVENT)); // show the change without waiting for the next poll
+    } catch (e) {
+      showToast(
+        status === "demo"
+          ? "API isn't running yet: showing the demo scene."
+          : `Request failed: ${(e as Error).message}`,
+      );
+    }
+  };
+
+  const createShape = (type: ShapeType) => {
+    const count = shapes.filter((s) => s.type === type).length + 1;
+    void post("/api/shapes", {
+      name: `${SHAPE_TYPE_LABEL[type]} ${count}`,
+      type,
+      ...CREATE_DEFAULTS[type],
+      rotation: [0, 0, 0],
+      color: "#9ca3af",
+      op: "add",
+    });
+  };
+
+  // ---------- Layout ----------
+
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>
-            To get started, edit the{" "}
-            <code className={styles.code}>page.tsx</code> file.
-          </h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+    <div style={{ ...styles.root, background: t.panel, color: t.text }}>
+      <AppBar
+        t={t}
+        theme={theme}
+        onToggleTheme={() => setTheme((m) => (m === "light" ? "dark" : "light"))}
+        status={status}
+        handState={handState}
+        handsOn={handsOn}
+        onToggleHands={() => setHandsOn((v) => !v)}
+      />
+
+      <Ribbon t={t} onCreate={createShape} onUndo={() => void post("/api/undo")} />
+
+      <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
+        <FeatureList t={t} shapes={shapes} selectedId={selectedId} flashId={flashId} onSelect={setSelectedId} />
+
+        <main style={{ flex: 1, position: "relative", minWidth: 0 }}>
+          <Viewer shapes={shapes} selectedId={selectedId} newestId={newestId} onSelect={setSelectedId} theme={theme} />
+          <NavBar t={t} />
+
+          {/* HandControls positions itself with position: fixed (right/bottom 16). The transform on
+              this box makes it the containing block, so the webcam sits inside the viewport instead
+              of over the timeline. Unmounting it (HANDS OFF) stops the camera. */}
+          {handsOn && (
+            <div style={styles.handSlot}>
+              <HandControls />
+            </div>
+          )}
+
+          {toast && <div style={{ ...styles.toast, background: t.floating, borderColor: t.border }}>{toast}</div>}
+        </main>
+      </div>
+
+      <Timeline t={t} shapes={shapes} selectedId={selectedId} flashId={flashId} onSelect={setSelectedId} />
     </div>
   );
 }
+
+const styles: Record<string, CSSProperties> = {
+  root: {
+    position: "fixed",
+    inset: 0,
+    display: "flex",
+    flexDirection: "column",
+    overflow: "hidden",
+    fontFamily: FONT,
+  },
+  handSlot: {
+    position: "absolute",
+    right: 0,
+    bottom: 0,
+    width: 272, // 240 preview + 16 px margins
+    height: 244, // 4:3 preview (180) + status bar (~24) + margins
+    transform: "translateZ(0)", // containing block for HandControls' position: fixed
+  },
+  toast: {
+    position: "absolute",
+    top: 16,
+    left: "50%",
+    transform: "translateX(-50%)",
+    padding: "8px 14px",
+    borderRadius: 6,
+    border: "1px solid",
+    fontSize: 13,
+    boxShadow: "0 2px 10px rgba(0,0,0,0.15)",
+  },
+};
