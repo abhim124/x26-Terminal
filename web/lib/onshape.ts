@@ -142,8 +142,14 @@ export async function exportSceneToOnshape(scene: Scene, title: string): Promise
   // 3. Insert the custom feature into the Part Studio. Namespace = this Feature Studio at its current microversion.
   let featureStatus = "NOT_ADDED";
   try {
-    const after = await call<FsContents>("read feature studio", "GET", `/featurestudios/d/${did}/w/${wid}/e/${fsid}`);
-    const mv = after.sourceMicroversion;
+    // The namespace needs the Feature Studio ELEMENT's microversion; sourceMicroversion from the
+    // feature studio read is the document microversion, which Onshape rejects in element references.
+    const tabs = await call<Array<Element & { microversionId?: string }>>(
+      "read feature studio version",
+      "GET",
+      `/documents/d/${did}/w/${wid}/elements?elementId=${fsid}`,
+    );
+    const mv = tabs.find((e) => e.id === fsid)?.microversionId;
     if (!mv) throw new OnshapeError("No microversion for the Feature Studio.", "add feature");
     const added = await call<FeatureResponse>("add feature", "POST", `/partstudios/d/${did}/w/${wid}/e/${psid}/features`, {
       btType: "BTFeatureDefinitionCall-1406",
