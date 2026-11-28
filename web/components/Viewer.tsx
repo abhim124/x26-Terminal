@@ -87,11 +87,13 @@ function ShapeMesh({
   look,
   selected,
   onSelect,
+  handHover = false,
 }: {
   shape: Shape;
   look: Look;
   selected: boolean;
   onSelect?: (id: string | null) => void;
+  handHover?: boolean; // the hand cursor is over this shape (same look as mouse hover)
 }) {
   // Parent keys this on id + type + dims, so a resize remounts it with fresh geometry + edges.
   const [geometry] = useState(() => createShapeGeometry(shape));
@@ -107,14 +109,15 @@ function ShapeMesh({
   }, [hovered]);
 
   const isSubtract = shape.op === "subtract";
+  const hot = hovered || handHover;
   const edgeColor = selected
     ? look.accent
-    : hovered
+    : hot
       ? look.accentSoft
       : isSubtract
         ? look.hole
         : look.edge;
-  const glow = selected ? 0.14 : hovered ? 0.07 : 0;
+  const glow = selected ? 0.14 : hot ? 0.07 : 0;
 
   return (
     <group position={toVec3(shape.position)} name={`forge-shape-${shape.id}`}>
@@ -473,6 +476,7 @@ function HandleEditor({
   controlsRef,
   look,
   readoutRef,
+  onHandHover,
 }: {
   shapes: Shape[];
   selectedId: string | null;
@@ -480,6 +484,7 @@ function HandleEditor({
   controlsRef: RefObject<ControlsImpl | null>;
   look: Look;
   readoutRef: RefObject<HTMLDivElement | null>;
+  onHandHover?: (id: string | null) => void;
 }) {
   const camera = useThree((s) => s.camera);
   const scene = useThree((s) => s.scene);
@@ -504,9 +509,9 @@ function HandleEditor({
   const handleSize = shown ? clamp(boundingRadius(shown) * 0.045, 1.8, 5) : 2.5;
 
   // Latest values for the event handlers (they're registered once).
-  const latest = useRef({ shapes, selected, handles, rot, size, onSelect });
+  const latest = useRef({ shapes, selected, handles, rot, size, onSelect, onHandHover });
   useEffect(() => {
-    latest.current = { shapes, selected, handles, rot, size, onSelect };
+    latest.current = { shapes, selected, handles, rot, size, onSelect, onHandHover };
   });
 
   useEffect(() => {
@@ -661,14 +666,36 @@ function HandleEditor({
     const fracToPx = (x: number, y: number) =>
       new THREE.Vector2(x * latest.current.size.width, y * latest.current.size.height);
 
+    let hoverShape: string | null = null;
+    const setHoverShape = (id: string | null) => {
+      if (id === hoverShape) return; // only re-render when it changes
+      hoverShape = id;
+      latest.current.onHandHover?.(id);
+    };
+
     const onCursor = (e: Event) => {
       const d = (e as CustomEvent<{ visible: boolean; x?: number; y?: number }>).detail;
       if (drag.current || !d?.visible) {
         if (!d?.visible) setHoverKey(null);
+        setHoverShape(null);
         return;
       }
       const h = nearestHandle(fracToPx(d.x ?? 0, d.y ?? 0));
       setHoverKey(h?.key ?? null);
+      // Shape under the hand cursor glows like mouse hover (not while on a handle).
+      if (h) {
+        setHoverShape(null);
+        return;
+      }
+      ndc.set((d.x ?? 0) * 2 - 1, -((d.y ?? 0) * 2 - 1));
+      camera.updateMatrixWorld();
+      ray.setFromCamera(ndc, camera);
+      const meshes: THREE.Object3D[] = [];
+      scene.traverse((o) => {
+        if (o.userData?.forgeShape) meshes.push(o);
+      });
+      const hit = ray.intersectObjects(meshes, false)[0];
+      setHoverShape((hit?.object.userData.shapeId as string | undefined) ?? null);
     };
 
     const onPick = (e: Event) => {
@@ -858,6 +885,7 @@ export default function Viewer({
   const look = LOOKS[theme];
   const labelEls = useRef<Map<string, HTMLDivElement>>(new Map());
   const readoutRef = useRef<HTMLDivElement>(null);
+  const [handHoverId, setHandHoverId] = useState<string | null>(null);
 
   const labels: LabelSpec[] = [];
   for (const id of mirrorStl ? [] : new Set([newestId, selectedId])) {
@@ -932,6 +960,7 @@ export default function Viewer({
             look={look}
             selected={shape.id === selectedId}
             onSelect={onSelect}
+            handHover={shape.id === handHoverId}
           />
         ))}
 
@@ -951,6 +980,7 @@ export default function Viewer({
           controlsRef={controlsRef}
           look={look}
           readoutRef={readoutRef}
+          onHandHover={setHandHoverId}
         />}
         <LabelTracker labels={labels} elsRef={labelEls} />
 
@@ -968,6 +998,25 @@ export default function Viewer({
       </Canvas>
 
       <HandCursor look={look} readoutRef={readoutRef} />
+
+      {shapes.length === 0 && !mirrorStl && (
+        <div
+          style={{
+            position: "absolute",
+            left: "50%",
+            top: "42%",
+            transform: "translate(-50%, -50%)",
+            textAlign: "center",
+            pointerEvents: "none",
+            color: look.labelText,
+            opacity: 0.7,
+            fontFamily: "var(--font-geist-sans), system-ui, sans-serif",
+          }}
+        >
+          <div style={{ fontSize: 15, fontWeight: 600 }}>Start by describing a part</div>
+          <div style={{ fontSize: 13, marginTop: 4 }}>Try “add a box 100 by 60 by 20”</div>
+        </div>
+      )}
 
       {labels.map((l) => (
         <div
