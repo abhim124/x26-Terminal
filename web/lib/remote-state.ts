@@ -1,4 +1,4 @@
-import { getServerSupabase } from "@/lib/supabase";
+import { getServerDb } from "@/lib/db";
 
 // Shared server-side state for the HOSTED Forge voice tools (/api/mcp), kept in the `scene` table's row 2
 // (row 1 stays the scene, as in CLAUDE.md). Serverless requests can land on different instances, so
@@ -13,14 +13,14 @@ export type RemoteAction = { id: string; kind: "onshape" | "slicer"; label: stri
 type RemoteState = { pending?: PendingAction | null; action?: RemoteAction | null };
 
 async function readState(): Promise<RemoteState> {
-  const { data, error } = await getServerSupabase().from("scene").select("data").eq("id", STATE_ROW_ID).maybeSingle();
+  const { data, error } = await getServerDb().from("scene").select("data").eq("id", STATE_ROW_ID).maybeSingle();
   if (error) throw new Error(`Failed to load state: ${error.message}`);
   return (data?.data as RemoteState | undefined) ?? {};
 }
 
 async function writeState(patch: Partial<RemoteState>): Promise<void> {
   const next = { ...(await readState()), ...patch };
-  const { error } = await getServerSupabase().from("scene").upsert({ id: STATE_ROW_ID, data: next });
+  const { error } = await getServerDb().from("scene").upsert({ id: STATE_ROW_ID, data: next });
   if (error) throw new Error(`Failed to save state: ${error.message}`);
 }
 

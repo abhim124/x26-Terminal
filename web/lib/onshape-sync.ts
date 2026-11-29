@@ -14,7 +14,7 @@
 import { forgePosition, partValues, type OnshapePartValues } from "@/lib/export";
 import { call, config, OnshapeError } from "@/lib/onshape";
 import { deleteShape, getScene, updateShape, type Dims, type Shape } from "@/lib/scene-store";
-import { getServerSupabase } from "@/lib/supabase";
+import { getServerDb } from "@/lib/db";
 
 // Row 2 holds the live Onshape link; a local test server uses its own (FORGE_LINK_ROW=4).
 const LINK_ROW = Number(process.env.FORGE_LINK_ROW) || 2;
@@ -50,16 +50,19 @@ export type SyncResult = {
 // ---------- link storage ----------
 
 export async function getLink(): Promise<OnshapeLink | null> {
-  const { data, error } = await getServerSupabase().from("scene").select("data").eq("id", LINK_ROW).maybeSingle();
+  const { data, error } = await getServerDb().from("scene").select("data").eq("id", LINK_ROW).maybeSingle();
   if (error) throw new Error(`Failed to load the Onshape link: ${error.message}`);
   const link = (data?.data as { onshapeLink?: OnshapeLink } | undefined)?.onshapeLink;
   return link?.did && link.wid && link.psid ? link : null;
 }
 
 export async function saveLink(link: OnshapeLink | null): Promise<void> {
-  const { error } = await getServerSupabase()
+  // Row 2 is shared with the hosted voice tools' state (lib/remote-state.ts): keep their keys.
+  const { data: current } = await getServerDb().from("scene").select("data").eq("id", LINK_ROW).maybeSingle();
+  const rest = current?.data && typeof current.data === "object" ? (current.data as Record<string, unknown>) : {};
+  const { error } = await getServerDb()
     .from("scene")
-    .upsert({ id: LINK_ROW, data: { onshapeLink: link } });
+    .upsert({ id: LINK_ROW, data: { ...rest, onshapeLink: link } });
   if (error) throw new Error(`Failed to save the Onshape link: ${error.message}`);
 }
 

@@ -1,4 +1,4 @@
-import { getServerSupabase } from "@/lib/supabase";
+import { getServerDb } from "@/lib/db";
 
 // Scene format and rules: see CLAUDE.md. Server-only (uses the secret key).
 
@@ -45,7 +45,7 @@ const DIM_KEYS: Record<ShapeType, string[]> = {
 // ---------- persistence ----------
 
 export async function getScene(): Promise<Scene> {
-  const { data, error } = await getServerSupabase()
+  const { data, error } = await getServerDb()
     .from("scene")
     .select("data")
     .eq("id", SCENE_ROW_ID)
@@ -57,7 +57,7 @@ export async function getScene(): Promise<Scene> {
 }
 
 export async function saveScene(scene: Scene): Promise<Scene> {
-  const { error } = await getServerSupabase()
+  const { error } = await getServerDb()
     .from("scene")
     .upsert({ id: SCENE_ROW_ID, data: scene });
   if (error) throw new Error(`Failed to save scene: ${error.message}`);

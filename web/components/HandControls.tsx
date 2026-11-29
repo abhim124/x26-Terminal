@@ -105,11 +105,48 @@ const LOOK = {
 } as const;
 const FONT = "var(--font-geist-sans), system-ui, sans-serif";
 
+const CAMERA_SLOW_MS = 6000; // say what we're waiting for if the camera hasn't opened by then
+const PARK_AFTER_MS = 15000; // release the camera after the tab has been hidden this long
+
+/** A short, fixable explanation for a failed start. */
+function cameraErrorMessage(e: unknown): string {
+  const name = e instanceof Error ? e.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError")
+    return "Camera blocked: allow it from the icon in the address bar (and Windows Settings > Privacy > Camera), then Retry";
+  if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError")
+    return "Camera is in use by another app or tab: close it, then Retry";
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") return "No camera found: plug one in, then Retry";
+  if (name === "NotSupportedError") return "This browser won't share the camera here: open Forge in Chrome or Edge, then Retry";
+  if (!(e instanceof Error)) return "Couldn't download the hand-tracking model: check your internet, then Retry";
+  return `Couldn't start hand tracking (${e.message}). Check your internet, then Retry`;
+}
+
 export default function HandControls({ theme = "light" }: { theme?: "light" | "dark" }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
+  // What the start-up is waiting on, shown under "Hands" while loading (null = nothing special).
+  const [waiting, setWaiting] = useState<string | null>(null);
+  // Bumped by the Retry button to start the camera again.
+  const [attempt, setAttempt] = useState(0);
+  // True while the tab has been in the background a while: the camera is released so another tab
+  // or app can use it (Windows lets only one app hold a webcam), and taken back on return.
+  const [parked, setParked] = useState(false);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onVisibility = () => {
+      if (timer) clearTimeout(timer);
+      if (document.hidden) timer = setTimeout(() => setParked(true), PARK_AFTER_MS);
+      else setParked(false);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
   // On/off switch. The ref is what the frame loop reads (it runs outside React);
   // the state is only there so the button re-renders.
   const [enabled, setEnabled] = useState(true);
@@ -132,6 +169,7 @@ export default function HandControls({ theme = "light" }: { theme?: "light" | "d
   }, [toggle]);
 
   useEffect(() => {
+    if (parked) return; // released while the tab is in the background
     let cancelled = false;
     let rafId = 0;
     let stream: MediaStream | null = null;
@@ -494,30 +532,57 @@ export default function HandControls({ theme = "light" }: { theme?: "light" | "d
     }
 
     async function start() {
+      setError(null);
+      setWaiting(null);
+      setStatus("loading"); // directly: this run's lastStatus already says "loading" after a Retry
+      // Ask for the camera straight away (in parallel with the model download), so the browser's
+      // permission prompt appears at once and a busy camera is reported instead of hanging.
+      let cameraDone = false;
+      const camera = navigator.mediaDevices
+        .getUserMedia({ video: { width: 640, height: 480, facingMode: "user" }, audio: false })
+        .catch((e: unknown) => {
+          // A camera that can't do 640x480: take whatever it offers.
+          if (e instanceof Error && e.name === "OverconstrainedError") return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          throw e;
+        })
+        .finally(() => {
+          cameraDone = true;
+        });
+      let cameraError: unknown = null;
+      camera.catch((e: unknown) => {
+        cameraError = e; // reported below; also avoids an unhandled-rejection warning while the model loads
+      });
+      const slow = setTimeout(() => {
+        if (!cameraDone && !cancelled) setWaiting("Waiting for the camera: allow it, or close other apps/tabs using it");
+      }, CAMERA_SLOW_MS);
       try {
         const vision = await import("@mediapipe/tasks-vision"); // browser-only, so load lazily
         connections = vision.HandLandmarker.HAND_CONNECTIONS;
         const fileset = await vision.FilesetResolver.forVisionTasks(WASM_URL);
-        const lm = await vision.HandLandmarker.createFromOptions(fileset, {
-          baseOptions: { modelAssetPath: MODEL_URL, delegate: "GPU" },
-          runningMode: "VIDEO",
+        const options = (delegate: "GPU" | "CPU") => ({
+          baseOptions: { modelAssetPath: MODEL_URL, delegate },
+          runningMode: "VIDEO" as const,
           numHands: 2,
         });
+        // Some laptops can't run the GPU path: fall back to the CPU one.
+        const lm = await vision.HandLandmarker.createFromOptions(fileset, options("GPU")).catch(() =>
+          vision.HandLandmarker.createFromOptions(fileset, options("CPU")),
+        );
         if (cancelled) {
           lm.close();
+          camera.then((s) => s.getTracks().forEach((t) => t.stop())).catch(() => {});
           return;
         }
         landmarker = lm;
 
-        const s = await navigator.mediaDevices.getUserMedia({
-          video: { width: 640, height: 480, facingMode: "user" },
-          audio: false,
-        });
+        const s = await camera;
         if (cancelled) {
           s.getTracks().forEach((t) => t.stop());
           return;
         }
         stream = s;
+        clearTimeout(slow);
+        setWaiting(null);
 
         const video = videoRef.current!;
         video.srcObject = s;
@@ -529,8 +594,14 @@ export default function HandControls({ theme = "light" }: { theme?: "light" | "d
         updateStatus("no-hand");
         frame();
       } catch (e) {
+        clearTimeout(slow);
+        camera.then((s) => s.getTracks().forEach((t) => t.stop())).catch(() => {});
         if (cancelled) return;
-        setError(e instanceof Error ? e.message : String(e));
+        // If the camera failed too, that's the one to fix first: give it a moment to report.
+        if (!cameraDone) await Promise.race([camera.catch(() => {}), new Promise((ok) => setTimeout(ok, 1500))]);
+        if (cancelled) return;
+        setWaiting(null);
+        setError(cameraErrorMessage(cameraError ?? e));
         updateStatus("error");
       }
     }
@@ -548,7 +619,7 @@ export default function HandControls({ theme = "light" }: { theme?: "light" | "d
         new CustomEvent("hand-state", { detail: { tracking: false, gesture: "none" } }),
       );
     };
-  }, []);
+  }, [attempt, parked]);
 
   const mirrored: React.CSSProperties = {
     position: "absolute",
@@ -623,9 +694,37 @@ export default function HandControls({ theme = "light" }: { theme?: "light" | "d
             {enabled ? "Turn off" : "Turn on"}
           </button>
         </div>
-        <div style={{ fontSize: 11, color: look.muted, paddingLeft: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          {HINT[status]}
+        <div
+          style={{
+            fontSize: 11,
+            color: status === "error" ? "#e5484d" : look.muted,
+            paddingLeft: 14,
+            ...(error || waiting ? { lineHeight: 1.35 } : { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }),
+          }}
+        >
+          {status === "error" && error ? error : status === "loading" && waiting ? waiting : parked ? "Camera paused while this tab is in the background" : HINT[status]}
         </div>
+        {status === "error" && (
+          <button
+            onClick={() => setAttempt((n) => n + 1)}
+            style={{
+              justifySelf: "start",
+              marginLeft: 14,
+              marginTop: 2,
+              font: "inherit",
+              fontSize: 11,
+              fontWeight: 600,
+              padding: "2px 8px",
+              borderRadius: 4,
+              border: `1px solid ${look.accent}`,
+              background: "none",
+              color: look.accent,
+              cursor: "pointer",
+            }}
+          >
+            Retry
+          </button>
+        )}
       </div>
     </div>
   );
