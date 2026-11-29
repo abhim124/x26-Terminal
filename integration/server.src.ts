@@ -11,7 +11,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import manifest from "./voiceos.integration.json" with { type: "json" };
 
-const API_URL = (process.env.FORGE_API_URL ?? "https://web-roan-ten-19.vercel.app").replace(/\/$/, "");
+// Where Forge runs. Default: the shared Vercel site. For a local test server, add `--api http://localhost:3000`
+// to the launch command (or set FORGE_API_URL).
+const argApi = (() => {
+  const i = process.argv.indexOf("--api");
+  return i > 0 ? process.argv[i + 1] : process.argv.find((x) => x.startsWith("--api="))?.slice(6);
+})();
+const API_URL = (argApi || process.env.FORGE_API_URL || "https://web-roan-ten-19.vercel.app").replace(/\/$/, "");
 const TIMEOUT_MS = 8000;
 const EXPORT_TIMEOUT_MS = 60000; // export makes several Onshape calls server-side
 

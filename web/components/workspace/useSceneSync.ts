@@ -149,7 +149,7 @@ export function useSceneSync(): { scene: Scene; status: SyncStatus; flashId: str
           .channel("forge-scene")
           .on(
             "postgres_changes",
-            { event: "UPDATE", schema: "public", table: "scene", filter: "id=eq.1" },
+            { event: "UPDATE", schema: "public", table: "scene", filter: `id=eq.${Number(process.env.NEXT_PUBLIC_FORGE_SCENE_ROW) || 1}` },
             (payload) => {
               if (cancelled) return;
               const next = parseScene((payload.new as { data?: unknown } | null)?.data);

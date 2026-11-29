@@ -16,7 +16,8 @@ import { call, config, OnshapeError } from "@/lib/onshape";
 import { deleteShape, getScene, updateShape, type Dims, type Shape } from "@/lib/scene-store";
 import { getServerSupabase } from "@/lib/supabase";
 
-const LINK_ROW = 2;
+// Row 2 holds the live Onshape link; a local test server uses its own (FORGE_LINK_ROW=4).
+const LINK_ROW = Number(process.env.FORGE_LINK_ROW) || 2;
 const EPS = 1e-6;
 
 export type OnshapeLink = {

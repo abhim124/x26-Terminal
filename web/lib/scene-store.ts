@@ -28,7 +28,9 @@ export type Scene = { name?: string; shapes: Shape[] };
 export class ValidationError extends Error {}
 export class NotFoundError extends Error {}
 
-const SCENE_ROW_ID = 1;
+// Row 1 is the shared scene (Vercel). A local test server can use its own row so it never touches the
+// live demo: set NEXT_PUBLIC_FORGE_SCENE_ROW=3 in web/.env.local.
+const SCENE_ROW_ID = Number(process.env.NEXT_PUBLIC_FORGE_SCENE_ROW) || 1;
 const SHAPE_TYPES: ShapeType[] = ["box", "cylinder", "sphere", "cone", "pyramid"];
 const OPS: ShapeOp[] = ["add", "subtract"];
 const DEFAULT_COLOR = "#9ca3af";

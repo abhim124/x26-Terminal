@@ -60,7 +60,7 @@ export default function Home() {
   };
 
   // Onshape → Forge: edits made in the linked Onshape document come back into the scene.
-  const { onshapeUrl, extraFeatures, mirrorStl } = useOnshapeSync((changes) => {
+  const { extraFeatures, mirrorStl } = useOnshapeSync((changes) => {
     const first = changes[0];
     showToast(
       changes.length === 1
@@ -72,7 +72,7 @@ export default function Home() {
   const mirrorAvailable = !!mirrorStl && extraFeatures > 0;
   const mirrorOn = mirrorAvailable && (mirrorChoice ?? true);
 
-  const request = async (method: "POST" | "DELETE", url: string, body?: unknown) => {
+  const request = async (method: "POST" | "PATCH" | "DELETE", url: string, body?: unknown) => {
     try {
       const res = await fetch(url, {
         method,
@@ -97,6 +97,11 @@ export default function Home() {
   const post = (url: string, body?: unknown) => request("POST", url, body);
 
   const selected = shapes.find((s) => s.id === selectedId) ?? null;
+
+  // Rename the part (app bar or browser). The name becomes the Onshape document and print file names.
+  const renamePart = async (name: string) => {
+    if (await request("PATCH", "/api/scene", { name })) showToast(name ? `Renamed to ${name}` : "Name cleared");
+  };
 
   // Delete the selected part (ribbon button or Delete / Backspace key).
   const deleteSelected = async () => {
@@ -161,7 +166,7 @@ export default function Home() {
       });
       const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string; fallback?: boolean };
       if (!res.ok || !data.url) throw new Error(data.error ?? `HTTP ${res.status}`);
-      window.dispatchEvent(new Event(ONSHAPE_SYNC_EVENT)); // show the ⇄ ONSHAPE link straight away
+      window.dispatchEvent(new Event(ONSHAPE_SYNC_EVENT)); // start syncing Onshape edits straight away
       if (tab && !tab.closed) tab.location.href = data.url;
       else window.open(data.url, "_blank");
       showToast(
@@ -190,7 +195,8 @@ export default function Home() {
         handState={handState}
         handsOn={handsOn}
         onToggleHands={() => setHandsOn((v) => !v)}
-        onshapeUrl={onshapeUrl}
+        partName={scene.name}
+        onRename={(name) => void renamePart(name)}
       />
 
       <Ribbon
@@ -201,10 +207,19 @@ export default function Home() {
         selectedName={selected ? selected.name || selected.id : null}
         onExportOnshape={() => void exportToOnshape()}
         exporting={exporting}
+        partName={scene.name}
       />
 
       <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
-        <FeatureList t={t} shapes={shapes} selectedId={selectedId} flashId={flashId} onSelect={setSelectedId} />
+        <FeatureList
+          t={t}
+          shapes={shapes}
+          selectedId={selectedId}
+          flashId={flashId}
+          onSelect={setSelectedId}
+          partName={scene.name}
+          onRename={(name) => void renamePart(name)}
+        />
 
         <main style={{ flex: 1, position: "relative", minWidth: 0 }}>
           <Viewer
