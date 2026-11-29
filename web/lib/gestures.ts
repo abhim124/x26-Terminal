@@ -62,8 +62,8 @@ export function panDelta(prev: Point, curr: Point, deadZone = PAN_DEAD_ZONE): { 
 }
 
 // Rotation tuning.
-export const ROTATE_SWEEP_RADIANS = Math.PI * 1.5; // faster than the original 1x, without amplifying jitter
-export const ROTATE_DEAD_ZONE = 0.003; // per-frame movement (in frame widths) treated as jitter
+export const ROTATE_SWEEP_RADIANS = Math.PI * 3; // a third of the frame width of hand travel = half a turn
+export const ROTATE_DEAD_ZONE = 0.0008; // tiny: the 6-frame average already removes jitter, so slow moves still count
 // Direction flips. Set to false to un-flip one axis if it feels backwards on stage.
 export const INVERT_X = true; // left/right
 export const INVERT_Y = true; // up/down

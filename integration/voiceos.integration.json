@@ -469,7 +469,7 @@
     {
       "name": "modify_shape",
       "title": "Change a shape",
-      "description": "Change a shape's size, position, rotation or colour. Use when the user says make it taller, wider, move, rotate, resize, rename or recolour. Identify the shape by id or name (“the upright”, “the base plate”); omit `shape` for the most recently added one (“it”). For relative size changes use add_width / add_height / add_depth / add_radius (“make the upright 10 taller” → shape “upright”, add_height 10); for absolute sizes (“make it 70 tall”) use width / height / depth / radius. Use move_x/move_y/move_z for relative moves (“move it left 20” → move_x -20) and pos_x/pos_y/pos_z for absolute positions. Rotations are degrees. Growing the height keeps the bottom where it is. To move a shape onto another one, set on_top_of (and optionally align, offset_x, offset_z). To name the whole part (not one shape), use name_part.",
+      "description": "Change a shape's size, position, rotation or colour. Use when the user says make it taller, wider, move, rotate, resize, rename or recolour. Identify the shape by id or name (“the upright”, “the base plate”); omit `shape` for the most recently added one (“it”). For relative size changes use add_width / add_height / add_depth / add_radius (“make the upright 10 taller” → shape “upright”, add_height 10); for absolute sizes (“make it 70 tall”) use width / height / depth / radius. Use move_x/move_y/move_z for relative moves (“move it left 20” → move_x -20) and pos_x/pos_y/pos_z for absolute positions. Rotations are degrees. Growing the height keeps the bottom where it is. To move a shape onto another one, set on_top_of (and optionally align, offset_x, offset_z). To name the whole part (not one shape), use name_part. For “make the base half the surface area but keep the same weight” use area_scale 0.5 and keep_weight true; Forge works out the new thickness.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -575,6 +575,14 @@
           "add_radius": {
             "type": "number",
             "description": "Change the radius BY this many mm."
+          },
+          "area_scale": {
+            "type": "number",
+            "description": "Scale the footprint (surface area on the desk) by this factor: “half the surface area” → 0.5, “double the footprint” → 2. Keeps the shape's proportions."
+          },
+          "keep_weight": {
+            "type": "boolean",
+            "description": "Keep the same volume (so the same weight in any material): Forge solves for the new height/thickness. Use with area_scale or a new width/depth/radius, e.g. “half the surface area but keep the same weight” → area_scale 0.5, keep_weight true."
           }
         },
         "required": []
@@ -696,6 +704,37 @@
       "inputSchema": {
         "type": "object",
         "properties": {},
+        "required": []
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "weigh_model",
+      "title": "Weigh the model",
+      "description": "Work out how much the model would weigh in a material, from its real volume (holes subtracted, overlaps counted once). Use when the user asks how much it weighs, how heavy it is, or its weight/mass in aluminium, steel, stainless, titanium, brass, PLA, PETG or ABS. Pass every material they mention in one call. Read the weights back to the user.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "materials": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "aluminum",
+                "steel",
+                "stainless",
+                "titanium",
+                "brass",
+                "pla",
+                "petg",
+                "abs"
+              ]
+            },
+            "description": "Materials to weigh it in, e.g. [\"aluminum\", \"steel\"]. Default aluminium and steel."
+          }
+        },
         "required": []
       },
       "annotations": {
